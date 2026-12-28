@@ -21,6 +21,10 @@ Everything above those two files — cards, prompts, predictions, taste profile,
 - Good for: technical friends. Not for: the general public (a GitHub token is a developer's chore).
 - Watch for: do they still log beers after a month? That answers whether to do Phase B at all.
 
+## Next on the app side — wine (shipped 2026-12-28) and what follows
+
+Wine lives beside beer (decisions #40–43). Strongest follow-up: **photograph a restaurant wine list** in Ask mode and rank every wine on it with your wine predictions, price shown. Also: predicted → actual accuracy per drink on each taste card. Open: the name — "Nail the Ale" for an app that also does wine; decide before Phase B.
+
 ## Phase B — hosted: anyone with an email
 
 Replace the two seam files, keep the rest.

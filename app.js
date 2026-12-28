@@ -473,6 +473,9 @@ async function saveAll() {
       }
       setList(kind, await upsert(kind, items));
       for (const { card } of mine) card.remove();
+      // Only one drink can be left now: drop the filter so a remaining card is never hidden.
+      $(".kind-filter", p.root)?.remove();
+      for (const c of $$(".card", p.cards)) c.hidden = false;
       saved.push(...items);
     }
     toast(`Saved ${countText(saved)}`);

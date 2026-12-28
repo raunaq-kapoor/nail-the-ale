@@ -1,14 +1,16 @@
 # Nail the Ale
 
-Personal beer memory for your phone. Photograph beers → the app reads the labels, logs what you had, asks how you liked it, and — once it has a few ratings — tells you from a photo whether you'll like a beer before you buy it.
+Personal beer and wine memory for your phone. Photograph a beer or a wine → the app reads the labels, logs what you had, asks how you liked it, and — once it has a few ratings — tells you from a photo whether you'll like it before you buy it.
+
+**Beer and wine are kept apart on purpose.** Each scan first works out which drink is in each photo, then reads it with that drink's own prompt, log, taste profile and questions: wine predictions learn only from your wine ratings, beer predictions only from your beer ratings.
 
 Static PWA, no backend, $0:
 
 - **Vision + predictions:** Gemini Flash (free tier), called straight from the phone. Optional backup: a free Mistral key (Experiment plan) takes over when every Google model says "high demand".
-- **Storage:** a private GitHub repo (`beers.json`, `config.json`, `photos/`). Every save is a commit.
+- **Storage:** a private GitHub repo (`beers.json`, `wines.json`, `config.json`, `taste.json`, `wine-taste.json`, `photos/`). Every save is a commit.
 - **Hosting:** GitHub Pages.
 
-Three tabs: **Home** — two big buttons over a drawn beer mug, **I had this** (record) and **Will I like this?** (ask); each opens the camera straight away, or takes *photos* from your library or a typed name via *type it* (your own log matches instantly, Gemini suggests real beers as you type) — **Mood**, and **Data** (everything logged, searchable, with a **Your taste** card you can build once you've rated 3 beers — it's saved as `taste.json` and fed back into Ask as a prior). ⚙︎ holds the two keys and the editable, reorderable rating questions.
+Three tabs: **Home** — two big buttons over a drawn beer mug, **I had this** (record) and **Will I like this?** (ask); each opens the camera straight away, or takes *photos* from your library or a typed name via *type it* (your own log matches instantly, Gemini suggests real beers and wines as you type); when one photo holds both drinks, an All / Beer / Wine filter sits over the cards — **Mood** (asks *Beer or wine?* first), and **Data** (everything logged, searchable, with an All / Beer / Wine filter once you have a wine, and a **taste** card per drink you can build once you've rated 3 of that drink — saved as `taste.json` / `wine-taste.json` and fed back into Ask as a prior). ⚙︎ holds the keys and the editable, reorderable rating questions — one list for beer, one for wine. Drink-specific values (files, flavour axes, score words, default questions) live in `kinds.js`; wine's prompts in `wine.js`; detect-and-route in `drinks.js`.
 
 ## One-time setup
 

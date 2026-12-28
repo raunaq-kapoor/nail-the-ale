@@ -343,13 +343,21 @@ Not checked: the real camera and the `photos` file picker (a browser tool cannot
 
 Spec: docs/superpowers/specs/2026-12-28-wine-design.md · Plan: docs/superpowers/plans/2026-12-28-wine.md
 
-- [ ] 1. `kinds.js`: per-drink table (files, axes, score words, default questions, ids) — `node --test`
-- [ ] 2. Storage: `wines.json` / `wine-taste.json`, `upsert(kind)`/`remove(kind)`/`saveTasteFor(kind)`, offline cache without wines — `node --test`
-- [ ] 3. `wine.js`: wine prompts/schema/taste that never see beer; vintage + NV matching — `node --test`
-- [ ] 4. `drinks.js`: detect beer/wine per photo, route each to its own prompt, junk/failed detection → beer; `suggestDrinks` — `node --test`
-- [ ] 5. Mood: "Beer or wine?" first; per-drink taste; Either — `node --test`
-- [ ] 6. Search covers wine fields — `node --test`
-- [ ] 7. Wine card + mock with wines — Chrome
-- [ ] 8. Home: detect → results filter → save per drink (no duplicates on partial failure) — Chrome
-- [ ] 9. Data filter + taste per drink, detail, Settings questions per drink, Mood UI — Chrome
-- [ ] 10. Docs, release, live check
+- [x] 1. `kinds.js`: per-drink table (files, axes, score words, default questions, ids) — `node --test`
+- [x] 2. Storage: `wines.json` / `wine-taste.json`, `upsert(kind)`/`remove(kind)`/`saveTasteFor(kind)`, offline cache without wines — `node --test`
+- [x] 3. `wine.js`: wine prompts/schema/taste that never see beer; vintage + NV matching — `node --test`
+- [x] 4. `drinks.js`: detect beer/wine per photo, route each to its own prompt, junk/failed detection → beer; `suggestDrinks` — `node --test`
+- [x] 5. Mood: "Beer or wine?" first; per-drink taste; Either — `node --test`
+- [x] 6. Search covers wine fields — `node --test`
+- [x] 7. Wine card + mock with wines — Chrome
+- [x] 8. Home: detect → results filter → save per drink (no duplicates on partial failure) — Chrome
+- [x] 9. Data filter + taste per drink, detail, Settings questions per drink, Mood UI — Chrome
+- [x] 10. Docs, release, live check
+
+## Review
+
+Built on branch `wine` (not released yet). 138 tests green. Beer's prediction/taste prompt tests unedited; the only edits to existing tests moved the type-ahead tests from `suggestBeers` to `suggestDrinks`.
+
+Verified in Chrome against `?mock=1`: mixed scan → All/Beer/Wine filter over the cards; Save all writes `beers.json` and `wines.json` separately; a failed wine write leaves only the wine card and a retry makes no duplicate beers; beer-only scans and a beer-only Data tab look exactly as before; wine detail, per-drink questions in Settings, per-drink taste, NV wines, Mood Beer/Wine/Either.
+
+Not verified: dark mode (couldn't force it in the browser tool); real Gemini on real wine labels; the iPhone.
