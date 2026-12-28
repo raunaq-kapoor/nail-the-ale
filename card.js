@@ -1,9 +1,8 @@
 // One beer as a label-style card. Used by Record (rate now), Ask (prediction), and Detail (edit).
 
-import { SCORES, SCORE_MIN, SCORE_MAX, scoreOf, predictedScore, isPositive } from "./scale.js";
-import { PROFILE_AXES, MIN_RATED_FOR_PREDICTION } from "./ai.js";
-
-const AXIS_LABEL = { bitterness: "bitter", sweetness: "sweet", maltiness: "malty", hoppiness: "hoppy", fruitiness: "fruity", roastiness: "roasty", sourness: "sour" };
+import { SCORE_MIN, SCORE_MAX, scoreOf, predictedScore, isPositive } from "./scale.js";
+import { MIN_RATED_FOR_PREDICTION } from "./ai.js";
+import { KINDS, kindOf, WINE_COLORS } from "./kinds.js";
 
 const el = (tag, attrs = {}, children = []) => {
   const n = document.createElement(tag);
@@ -38,6 +37,36 @@ function fitted(input, placeholder) {
   return input;
 }
 
+const abvEl = (value, editable) => el("span", { class: "abv" }, [
+  el("input", { "data-field": "abv", value: value ?? "", placeholder: "?", inputmode: "decimal", readonly: !editable }),
+  el("span", { text: "% ABV" }),
+]);
+
+function wineIdentity(w, editable) {
+  const input = (cls, field, value, placeholder, extra = {}) =>
+    el("input", { class: cls, "data-field": field, value: value ?? "", placeholder, readonly: !editable, ...extra });
+  const color = el("select", { class: "f-color", "data-field": "color", disabled: !editable, "aria-label": "Color" },
+    [el("option", { value: "", text: "color" }), ...WINE_COLORS.map((c) => el("option", { value: c, text: c }))]);
+  color.value = w.color ?? "";
+  return el("div", { class: "card-identity" }, [
+    input("f-name", "name", w.name, "Wine name"),
+    el("div", { class: "card-origin" }, [
+      fitted(input("f-brewery", "producer", w.producer, "Producer"), "Producer"),
+      el("span", { class: "origin-dot", text: "·" }),
+      fitted(input("f-country", "country", w.country, "Country"), "Country"),
+    ]),
+    el("div", { class: "card-meta" }, [
+      input("f-vintage", "vintage", w.vintage ?? "", "NV", { inputmode: "numeric", "aria-label": "Vintage" }),
+      input("f-style", "region", w.region, "Region"),
+    ]),
+    el("div", { class: "card-meta" }, [
+      color,
+      input("f-style", "grapes", (w.grapes ?? []).join(", "), "Grapes"),
+      abvEl(w.abv, editable),
+    ]),
+  ]);
+}
+
 function identity(beer, editable) {
   const input = (cls, field, value, placeholder, extra = {}) =>
     el("input", { class: cls, "data-field": field, value: value ?? "", placeholder, readonly: !editable, ...extra });
@@ -58,11 +87,12 @@ function identity(beer, editable) {
   ]);
 }
 
-function profile(p = {}) {
-  return el("div", { class: "profile" }, PROFILE_AXES.map((a) =>
+function profile(p = {}, kind) {
+  const { axes, axisLabel } = KINDS[kind];
+  return el("div", { class: "profile", style: `--n:${axes.length}` }, axes.map((a) =>
     el("div", { class: "axis" }, [
       el("div", { class: "axis-bar", style: `--v:${p[a] ?? 0}` }, el("i")),
-      el("span", { text: AXIS_LABEL[a] }),
+      el("span", { text: axisLabel[a] }),
     ])));
 }
 
@@ -71,7 +101,7 @@ function notice(kind, cap, title, body) {
 }
 
 // What the card says above the questions, depending on mode and what we know.
-function statusNotice(beer, { mode, matched, ratedCount }) {
+function statusNotice(beer, { mode, matched, ratedCount, kind }) {
   if (matched) {
     const v = scoreOf(matched.answers);
     if (v) return notice(isPositive(v) ? "good" : "bad", capEl(v), `You've had this — ${v}/${SCORE_MAX} on ${fmtDate(matched.ratedAt)}`, mode === "record" ? "Tick the box below to update your rating." : null);
@@ -84,7 +114,8 @@ function statusNotice(beer, { mode, matched, ratedCount }) {
     return notice(isPositive(score) ? "good" : "bad", capEl(score), `Probably ${score}/${SCORE_MAX} · ${Math.round(confidence * 100)}% sure`, reason);
   }
   const left = Math.max(0, MIN_RATED_FOR_PREDICTION - ratedCount);
-  return notice("plain", el("span", { class: "cap sm", text: "?" }), `Rate ${left} more beer${left === 1 ? "" : "s"} to unlock predictions`, `${ratedCount} of ${MIN_RATED_FOR_PREDICTION} rated`);
+  const noun = kind === "wine" ? "wine" : "beer";
+  return notice("plain", el("span", { class: "cap sm", text: "?" }), `Rate ${left} more ${noun}${left === 1 ? "" : "s"} to unlock ${noun} predictions`, `${ratedCount} of ${MIN_RATED_FOR_PREDICTION} ${noun}s rated`);
 }
 
 // The score: a wedge that gets deeper left to right (a bigger pour), with a bottle cap for the
@@ -101,7 +132,7 @@ const svg = (cls, children) => {
   return root;
 };
 
-function scorePicker(current) {
+function scorePicker(current, words) {
   const range = el("input", { type: "range", min: SCORE_MIN, max: SCORE_MAX, step: 1, "aria-label": "Score" });
   const cap = el("span", { class: "score-cap", "aria-hidden": "true" });
   const word = el("span", { class: "score-word" });
@@ -118,8 +149,8 @@ function scorePicker(current) {
     box.style.setProperty("--t", (v - SCORE_MIN) / (SCORE_MAX - SCORE_MIN));
     box.classList.toggle("high", set && v >= SCORE_MAX - 1);
     cap.textContent = set ? String(v) : "–";
-    word.textContent = set ? SCORES[v].word : "Drag to score";
-    range.setAttribute("aria-valuetext", set ? `${v}, ${SCORES[v].word}` : "not set");
+    word.textContent = set ? words[v] : "Drag to score";
+    range.setAttribute("aria-valuetext", set ? `${v}, ${words[v]}` : "not set");
   };
   range.value = current ?? 5;
   paint(current != null);
@@ -165,28 +196,29 @@ function question(q, value, fresh) {
  */
 export function renderCard(beer, opts) {
   const { mode, questions, thumb, matched, ratedCount = 0 } = opts;
+  const kind = kindOf(beer);
   const editable = mode !== "ask";
   const answers = beer.answers ?? {};
-  const card = el("article", { class: "card", "data-id": beer.id ?? "" }, [
+  const card = el("article", { class: "card", "data-id": beer.id ?? "", "data-kind": kind }, [
     el("div", { class: "card-head" }, [
       thumbEl(thumb, beer.name, "card-thumb"),
-      identity(beer, editable),
+      kind === "wine" ? wineIdentity(beer, editable) : identity(beer, editable),
     ]),
     beer.descriptors?.length ? el("div", { class: "descriptors", text: beer.descriptors.join(" · ") }) : null,
-    profile(beer.profile),
-    statusNotice(beer, { mode, matched, ratedCount }),
+    profile(beer.profile, kind),
+    statusNotice(beer, { mode, matched, ratedCount, kind }),
   ]);
 
   if (editable) {
     const score = scoreOf(answers);
     const fresh = score == null;
-    card.append(scorePicker(score));
+    card.append(scorePicker(score, KINDS[kind].scoreWords));
     for (const q of questions) card.append(question(q, answers[q.id], fresh));
   }
 
   if (mode === "record") {
     const box = el("input", { type: "checkbox", "data-field": "include", checked: !matched });
-    card.append(el("div", { class: "card-footer" }, el("label", { class: "check" }, [box, el("span", { text: matched ? "Update this beer" : "Save this beer" })])));
+    card.append(el("div", { class: "card-footer" }, el("label", { class: "check" }, [box, el("span", { text: `${matched ? "Update" : "Save"} this ${kind}` })])));
     box.addEventListener("change", () => card.classList.toggle("dim", !box.checked));
     card.classList.toggle("dim", !box.checked);
   }
@@ -219,13 +251,30 @@ export function readCard(card) {
       if (picked.length) answers[id] = q.dataset.type === "choice" ? picked[0] : picked;
     }
   }
+  const include = field("include") ? field("include").checked : true;
+  if (card.dataset.kind === "wine") {
+    const vintage = Number(field("vintage")?.value.trim());
+    return {
+      kind: "wine",
+      name: field("name")?.value.trim() || "Unknown wine",
+      producer: field("producer")?.value.trim() ?? "",
+      country: field("country")?.value.trim() ?? "",
+      vintage: Number.isInteger(vintage) && vintage >= 1900 ? vintage : null,
+      region: field("region")?.value.trim() ?? "",
+      color: field("color")?.value ?? "",
+      grapes: (field("grapes")?.value ?? "").split(",").map((g) => g.trim()).filter(Boolean),
+      abv: abvRaw === "" || abvRaw == null || Number.isNaN(Number(abvRaw)) ? null : Number(abvRaw),
+      include,
+      answers,
+    };
+  }
   return {
     name: field("name")?.value.trim() || "Unknown beer",
     brewery: field("brewery")?.value.trim() ?? "",
     country: field("country")?.value.trim() ?? "",
     style: field("style")?.value.trim() ?? "",
     abv: abvRaw === "" || abvRaw == null || Number.isNaN(Number(abvRaw)) ? null : Number(abvRaw),
-    include: field("include") ? field("include").checked : true,
+    include,
     answers,
   };
 }

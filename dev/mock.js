@@ -13,6 +13,13 @@ const gh = fakeGitHub();
 const seed = sessionStorage.getItem("nta.mockSeed");
 if (seed) gh.files.set("beers.json", { content: utf8ToBase64(JSON.stringify({ beers: JSON.parse(seed) })), sha: "seed" });
 let scans = 0;
+// localStorage "nta.mockDrink" = beer | wine | both (default both): what the drink detection answers for every photo.
+const mockDrink = () => localStorage.getItem("nta.mockDrink") ?? "both";
+const geminiWines = () => [
+  { name: `Rioja Reserva ${scans}`, producer: "Bodega Mock", vintage: 2019, region: "Rioja", country: "Spain", grapes: ["Tempranillo"], color: "red", abv: 14,
+    profile: { body: 4, tannin: 4, acidity: 3, sweetness: 1, fruit: 3, oak: 4 }, descriptors: ["cherry", "vanilla", "leather"], photoIndex: 0, matchId: null,
+    prediction: { verdict: 8, confidence: 0.7, reason: "You rated two Tempranillos highly." } },
+];
 
 const geminiBeers = () => {
   const n = ++scans;
@@ -38,6 +45,8 @@ globalThis.fetch = async (url, init) => {
     const text = JSON.parse(init.body).messages[0].content.find((p) => p.type === "text").text;
     const payload = /"summary"/.test(text)
       ? { summary: "Mistral says: hoppy and fruity is your lane.", likes: ["hoppy"], avoids: ["roasty"] }
+      : /"photos"/.test(text) ? { photos: [{ index: 0, drink: mockDrink() }] }
+      : /"wines"/.test(text) ? { wines: [{ ...geminiWines()[0], name: "Mistral-read Wine" }] }
       : { beers: [{ ...geminiBeers()[0], name: "Mistral-read Beer", descriptors: ["via mistral"] }] };
     return Response.json({ choices: [{ message: { role: "assistant", content: JSON.stringify(payload) }, finish_reason: "stop" }] });
   }
@@ -49,9 +58,24 @@ globalThis.fetch = async (url, init) => {
     const schema = body.generationConfig?.responseSchema?.properties ?? {};
     const text = body.contents[0].parts.find((p) => p.text)?.text ?? "";
     let payload;
-    if (schema.countries) {
+    if (schema.photos) {
+      const n = body.contents[0].parts.filter((p) => p.inline_data).length;
+      payload = { photos: Array.from({ length: n }, (_, index) => ({ index, drink: mockDrink() })) };
+    } else if (schema.wines) {
+      const typed = text.match(/they typed this wine: ([^·.]+)/);
+      payload = { wines: typed ? [{ ...geminiWines()[0], name: typed[1].trim() }] : geminiWines() };
+    } else if (schema.drinks) {
+      const q = (text.match(/typed: "([^"]*)"/) ?? [])[1] ?? "";
+      payload = { drinks: [
+        { kind: "beer", name: `${q} Pale Ale`, maker: "Mock Brewing", country: "USA", detail: "Pale Ale", vintage: null, abv: 5.4 },
+        { kind: "wine", name: `${q} Malbec`, maker: "Bodega Mock", country: "Argentina", detail: "Mendoza", vintage: 2021, abv: 14 },
+        { kind: "beer", name: `${q} Stout`, maker: "Mock Brewing", country: "Ireland", detail: "Stout", vintage: null, abv: 6.1 },
+      ] };
+    } else if (schema.countries) {
       const ids = [...text.matchAll(/^(b_[\w]+) \|/gm)].map((m) => m[1]);
       payload = { countries: ids.map((id) => ({ id, country: "Belgium" })) };
+    } else if (schema.summary && /wine history/.test(text)) {
+      payload = { summary: "You go for structured reds with real tannin and steer clear of sweet whites.", likes: ["tempranillo", "nebbiolo", "high acidity"], avoids: ["sweet", "heavy oak"] };
     } else if (schema.summary) {
       payload = { summary: "You go for hop-forward, fruity beers and bounce off anything roasty or heavy. Lagers bore you.", likes: ["hoppy", "citrusy", "under 7%"], avoids: ["roasty", "heavy", "plain lager"] };
     } else if (schema.done) {
@@ -64,14 +88,9 @@ globalThis.fetch = async (url, init) => {
       ];
       payload = mustAskMore
         ? { done: false, question: questions[answered % questions.length], result: null }
-        : { done: true, question: null, result: { style: "Hazy IPA", abvMin: 5.5, abvMax: 7, notes: "Juicy, soft, and easy to drink.", pairing: "Spicy tacos" } };
-    } else if (schema.beers && !schema.beers.items.properties.profile) {
-      const q = (text.match(/typed: "([^"]*)"/) ?? [])[1] ?? "";
-      payload = { beers: [
-        { name: `${q} Pale Ale`, brewery: "Mock Brewing", country: "USA", style: "Pale Ale", abv: 5.4 },
-        { name: `${q} Stout`, brewery: "Mock Brewing", country: "Ireland", style: "Stout", abv: 6.1 },
-        { name: `${q} Lager`, brewery: "Other Mock Co", country: "Germany", style: "Lager", abv: 4.8 },
-      ] };
+        : /wine recommendation|beer or a wine/i.test(text)
+          ? { done: true, question: null, result: { drink: "wine", style: "Rioja Tempranillo", abvMin: 13, abvMax: 14.5, notes: "Ripe cherry, soft tannin, a little vanilla.", pairing: "Lamb chops" } }
+          : { done: true, question: null, result: { style: "Hazy IPA", abvMin: 5.5, abvMax: 7, notes: "Juicy, soft, and easy to drink.", pairing: "Spicy tacos" } };
     } else if (/they typed this beer: (.+?)\./.test(text)) {
       const typedName = text.match(/they typed this beer: ([^·.]+)/)[1].trim();
       payload = { beers: [{ ...geminiBeers()[0], name: typedName, brewery: "Mock Brewing", style: "Pale Ale", abv: 5.4 }] };

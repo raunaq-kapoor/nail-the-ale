@@ -218,7 +218,9 @@ main { padding: 16px; max-width: 520px; margin: 0 auto; }
 .descriptors { font-size: 13px; color: var(--ink-2); }
 
 /* profile bars */
-.profile { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.profile { display: grid; grid-template-columns: repeat(var(--n, 7), 1fr); gap: 6px; }
+.f-vintage { width: 3.4em; flex: none; font-size: 14px; font-weight: 600; }
+.f-color { font: inherit; font-size: 14px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); padding: 2px 0; }
 .axis { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.04em; }
 .axis-bar { width: 100%; height: 34px; border-radius: 4px; background: var(--line); position: relative; overflow: hidden; }
 .axis-bar i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--amber); height: calc(var(--v) * 20%); }
