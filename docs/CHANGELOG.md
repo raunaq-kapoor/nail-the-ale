@@ -2,6 +2,9 @@
 
 Every release, newest first. Versions are the stamp shown at the bottom of ⚙︎. Entries are appended automatically by `dev/release.sh`; edit freely to add detail.
 
+## `2026.12.28-2` — 2026-12-28
+- Wine: a second drink beside beer — detected per photo, its own log, taste and predictions; Beer/Wine filters on scan results and Data; Mood asks beer or wine
+
 ## `2026.12.28-1` — 2026-12-28
 - Saves merge with a save made elsewhere instead of overwriting it (retry on conflict); an expired GitHub token says so instead of looking offline
 
