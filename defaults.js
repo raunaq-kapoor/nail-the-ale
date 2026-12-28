@@ -15,6 +15,8 @@ export const DEFAULT_CONFIG = {
 
 // Mood tab: the opening question never depends on anything the person hasn't
 // told the app yet, so it's fixed rather than costing a model call to produce.
+// Mood asks which drink before anything else; also fixed, also free.
+export const MOOD_DRINK_QUESTION = { text: "Beer or wine?", options: ["Beer", "Wine", "Either"] };
 export const MOOD_FIRST_QUESTION = { text: "How's your energy right now?", options: ["Wired", "Chill", "Sleepy", "Celebrating"] };
 
 export function newBeerId(now = new Date(), prefix = "b") {

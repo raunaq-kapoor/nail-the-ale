@@ -24,3 +24,15 @@ export function beersInStyle(beers, style) {
     .sort((a, b) => scoreOf(b.answers) - scoreOf(a.answers))
     .slice(0, 3);
 }
+
+// Mood result for wine: rated wines whose grape or region appears in the recommended
+// wine ("Rioja Tempranillo" ~ a Tempranillo, or anything from Rioja). Best first, at most three.
+export function winesInStyle(wines, style) {
+  const want = String(style ?? "").trim().toLowerCase();
+  if (!want) return [];
+  const match = (w) => [...(w.grapes ?? []), w.region].some((x) => x && want.includes(String(x).trim().toLowerCase()));
+  return wines
+    .filter((w) => isRated(w) && match(w))
+    .sort((a, b) => scoreOf(b.answers) - scoreOf(a.answers))
+    .slice(0, 3);
+}

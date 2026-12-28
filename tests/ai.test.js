@@ -528,3 +528,43 @@ test("buildMoodPrompt tells the model what the drinker likes and avoids", () => 
   assert.match(p, /avoid[^\n]*roasty, sour/i);
   assert.doesNotMatch(buildMoodPrompt({ history: [], taste: { summary: "S.", likes: [], avoids: [] } }), /avoid/i);
 });
+
+// --- mood: beer or wine ---
+import { MOOD_DRINK_QUESTION } from "../store.js";
+
+test("the drink question is free and fixed: Beer / Wine / Either", () => {
+  assert.deepEqual(MOOD_DRINK_QUESTION, { text: "Beer or wine?", options: ["Beer", "Wine", "Either"] });
+});
+
+test("buildMoodPrompt for beer is exactly today's prompt", () => {
+  const taste = { summary: "Hoppy.", likes: ["hoppy"], avoids: ["roasty"] };
+  const history = [{ question: "Q", answer: "A" }];
+  assert.equal(buildMoodPrompt({ history, taste, drink: "beer", wineTaste: { summary: "Bold reds." } }), buildMoodPrompt({ history, taste }));
+});
+
+test("buildMoodPrompt for wine talks wine and carries only the wine taste", () => {
+  const p = buildMoodPrompt({ history: [], taste: { summary: "Hoppy beers." }, drink: "wine", wineTaste: { summary: "Bold reds.", likes: ["tempranillo"], avoids: ["oaky"] } });
+  assert.match(p, /wine recommendation/i);
+  assert.doesNotMatch(p, /beer/i);
+  assert.match(p, /Bold reds\./);
+  assert.match(p, /like[^\n]*tempranillo/i);
+  assert.doesNotMatch(p, /Hoppy beers/);
+});
+
+test("buildMoodPrompt for either labels both tastes and asks the model to pick a drink", () => {
+  const p = buildMoodPrompt({ history: [], taste: { summary: "Hoppy." }, drink: "either", wineTaste: { summary: "Bold reds." } });
+  assert.match(p, /Beer taste: Hoppy\./);
+  assert.match(p, /Wine taste: Bold reds\./);
+  assert.match(p, /"drink"/);
+});
+
+test("moodStep returns the drink for wine and either; a beer result stays as today", async () => {
+  const answer = (drink) => async () => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ done: true, question: null, result: { drink, style: "Rioja Crianza", abvMin: 13, abvMax: 14, notes: "n", pairing: "p" } }) }] } }] });
+  const s = { geminiKey: "K", model: "m" };
+  globalThis.fetch = answer("Wine");
+  assert.equal((await moodStep({ history: [], drink: "either", settings: s })).result.drink, "wine");
+  globalThis.fetch = answer("beer");
+  assert.equal((await moodStep({ history: [], drink: "wine", settings: s })).result.drink, "wine");
+  globalThis.fetch = answer("wine");
+  assert.equal((await moodStep({ history: [], drink: "beer", settings: s })).result.drink, undefined);
+});

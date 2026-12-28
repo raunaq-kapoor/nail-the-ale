@@ -61,3 +61,13 @@ test("beersInStyle ranks legacy 1–4 rows and new 1–10 rows on one scale", ()
   ];
   assert.deepEqual(beersInStyle(mixed, "Pilsner").map((b) => b.id), ["new10", "old", "new8"]);
 });
+
+import { winesInStyle } from "../search.js";
+
+test("winesInStyle: rated wines whose grape or region is in the recommended style, best first", () => {
+  const w = (id, overall, grapes, region) => ({ id, kind: "wine", name: id, grapes, region, answers: overall ? { overall, scale: 10 } : {} });
+  const rioja = w("rioja", 8, ["Tempranillo"], "Rioja");
+  const out = winesInStyle([w("chard", 6, ["Chardonnay"], "Burgundy"), w("unrated", null, ["Tempranillo"], "Rioja"), rioja, w("ribera", 9, ["Tempranillo"], "Ribera del Duero")], "Rioja Tempranillo");
+  assert.deepEqual(out.map((x) => x.id), ["ribera", "rioja"]);
+  assert.deepEqual(winesInStyle([rioja], ""), []);
+});

@@ -296,18 +296,38 @@ export const MOOD_SCHEMA = {
       abvMax: { type: "NUMBER" },
       notes: { type: "STRING" },
       pairing: { type: "STRING" },
+      drink: { type: "STRING", nullable: true },
     }, required: ["style", "abvMin", "abvMax", "notes", "pairing"] },
   },
   required: ["done"],
 };
 
-export function buildMoodPrompt({ history = [], taste = null }) {
-  const parts = [
-    `Someone wants a beer recommendation based on how they feel right now, not a specific beer they already have in mind. Ask short multiple-choice questions (one at a time) about their mood, energy, and what they're in the mood for, then recommend a beer style.`,
-  ];
-  if (taste?.summary) parts.push(`Their general taste profile, from past ratings: ${taste.summary}`);
-  if (taste?.likes?.length) parts.push(`They tend to like: ${taste.likes.join(", ")}.`);
-  if (taste?.avoids?.length) parts.push(`They tend to avoid: ${taste.avoids.join(", ")}. Do not recommend a style built around those unless their mood answers clearly call for it.`);
+// drink: "beer" (default — today's prompt, word for word), "wine", or "either".
+// Each drink's taste rides along only when that drink is in play.
+function tasteLines(taste, label = "") {
+  const lines = [];
+  if (taste?.summary) lines.push(label ? `${label} taste: ${taste.summary}` : `Their general taste profile, from past ratings: ${taste.summary}`);
+  if (taste?.likes?.length) lines.push(`They tend to like${label ? ` (${label.toLowerCase()})` : ""}: ${taste.likes.join(", ")}.`);
+  if (taste?.avoids?.length) lines.push(`They tend to avoid${label ? ` (${label.toLowerCase()})` : ""}: ${taste.avoids.join(", ")}. Do not recommend a style built around those unless their mood answers clearly call for it.`);
+  return lines;
+}
+
+const MOOD_INTRO = {
+  beer: `Someone wants a beer recommendation based on how they feel right now, not a specific beer they already have in mind. Ask short multiple-choice questions (one at a time) about their mood, energy, and what they're in the mood for, then recommend a beer style.`,
+  wine: `Someone wants a wine recommendation based on how they feel right now, not a specific wine they already have in mind. Ask short multiple-choice questions (one at a time) about their mood, energy, and what they're in the mood for, then recommend a wine.`,
+  either: `Someone wants a drink recommendation — a beer or a wine, whichever fits better — based on how they feel right now. Ask short multiple-choice questions (one at a time) about their mood, energy, and what they're in the mood for, then recommend either a beer style or a wine.`,
+};
+const MOOD_RESULT = {
+  beer: `style (a real, recognizable beer style)`,
+  wine: `style (a real, recognizable wine: a grape, region or style, e.g. "Rioja Crianza" or "New Zealand Sauvignon Blanc")`,
+  either: `drink ("beer" or "wine" — your pick), style (a real, recognizable beer style, or for a wine a grape, region or style)`,
+};
+
+export function buildMoodPrompt({ history = [], taste = null, drink = "beer", wineTaste = null }) {
+  const parts = [MOOD_INTRO[drink]];
+  if (drink === "beer") parts.push(...tasteLines(taste));
+  else if (drink === "wine") parts.push(...tasteLines(wineTaste));
+  else parts.push(...tasteLines(taste, "Beer"), ...tasteLines(wineTaste, "Wine"));
   if (history.length) parts.push(`So far they've answered:\n` + history.map((h) => `${h.question}: ${h.answer}`).join("\n"));
   if (history.length < MOOD_MIN_QUESTIONS) {
     parts.push(`Ask another short question. Do not set done to true yet — at least ${MOOD_MIN_QUESTIONS} questions must be asked before a recommendation.`);
@@ -316,18 +336,24 @@ export function buildMoodPrompt({ history = [], taste = null }) {
   } else {
     parts.push(`Ask another short question if it would meaningfully sharpen the recommendation, otherwise set done to true and give your recommendation now.`);
   }
+  const shape = drink === "beer"
+    ? `{"style": "", "abvMin": 5, "abvMax": 6, "notes": "", "pairing": ""}`
+    : `{${drink === "either" ? `"drink": "wine", ` : ""}"style": "", "abvMin": ${drink === "wine" ? "12.5, \"abvMax\": 14" : "5, \"abvMax\": 6"}, "notes": "", "pairing": ""}`;
   parts.push(
-    `A question has short text and ${MOOD_OPTIONS_LIMIT} tap-able options (2-4 words each). A recommendation has: style (a real, recognizable beer style), abvMin and abvMax (a realistic ABV% range for that style), notes (one short sentence on flavor/serving), pairing (one short food pairing).`,
-    `Reply with only JSON of this shape: {"done": false, "question": {"text": "", "options": ["", "", "", ""]}, "result": null} or {"done": true, "question": null, "result": {"style": "", "abvMin": 5, "abvMax": 6, "notes": "", "pairing": ""}}.`,
+    `A question has short text and ${MOOD_OPTIONS_LIMIT} tap-able options (2-4 words each). A recommendation has: ${MOOD_RESULT[drink]}, abvMin and abvMax (a realistic ABV% range for that style), notes (one short sentence on flavor/serving), pairing (one short food pairing).`,
+    `Reply with only JSON of this shape: {"done": false, "question": {"text": "", "options": ["", "", "", ""]}, "result": null} or {"done": true, "question": null, "result": ${shape}}.`,
   );
   return parts.join("\n\n");
 }
 
-export async function moodStep({ history = [], taste = null, settings }) {
-  const json = await askJson(settings, { text: buildMoodPrompt({ history, taste }), schema: MOOD_SCHEMA, temperature: 0.4 });
+export async function moodStep({ history = [], taste = null, wineTaste = null, drink = "beer", settings }) {
+  const json = await askJson(settings, { text: buildMoodPrompt({ history, taste, drink, wineTaste }), schema: MOOD_SCHEMA, temperature: 0.4 });
   if (json.done) {
     const r = json.result ?? {};
+    // A beer result carries no drink field (like a beer record carries no kind).
+    const picked = drink === "either" ? (String(r.drink ?? "").trim().toLowerCase() === "wine" ? "wine" : "beer") : drink;
     return { done: true, result: {
+      ...(picked === "wine" && { drink: "wine" }),
       style: String(r.style ?? "").trim(),
       abvMin: Number(r.abvMin) || 0,
       abvMax: Number(r.abvMax) || 0,
