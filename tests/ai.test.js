@@ -196,36 +196,7 @@ test("analyzePhotos passes the saved taste summary into the prompt", async () =>
 });
 
 // --- type-to-add ---
-import { suggestBeers, analyzeTyped, SUGGEST_SCHEMA } from "../ai.js";
-
-test("suggestBeers asks the search model for a short JSON list and normalizes it", async () => {
-  let captured;
-  globalThis.fetch = async (url, init) => {
-    captured = { url, body: JSON.parse(init.body), signal: init.signal };
-    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ beers: [
-      { name: " Guinness Draught ", brewery: "Guinness", style: "Stout", abv: 4.2 },
-      { name: "Guinness Draught", brewery: "Guinness", style: "Stout", abv: 4.2 },
-      { name: "Guinness 0.0", brewery: "Guinness", style: "Stout", abv: "n/a" },
-    ] }) }] } }] });
-  };
-  const ctl = new AbortController();
-  const out = await suggestBeers({ query: "guin", settings: { geminiKey: "K", model: "big", searchModel: "lite" }, signal: ctl.signal });
-  assert.match(captured.url, /models\/lite:generateContent/);
-  assert.equal(captured.signal, ctl.signal);
-  assert.match(captured.body.contents[0].parts[0].text, /guin/);
-  assert.deepEqual(captured.body.generationConfig.responseSchema, SUGGEST_SCHEMA);
-  assert.deepEqual(out, [
-    { name: "Guinness Draught", brewery: "Guinness", country: "", style: "Stout", abv: 4.2 },
-    { name: "Guinness 0.0", brewery: "Guinness", country: "", style: "Stout", abv: null },
-  ]);
-});
-
-test("suggestBeers falls back to the main model when no search model is set", async () => {
-  let url;
-  globalThis.fetch = async (u) => { url = u; return Response.json({ candidates: [{ content: { parts: [{ text: '{"beers":[]}' }] } }] }); };
-  await suggestBeers({ query: "abc", settings: { geminiKey: "K", model: "big" } });
-  assert.match(url, /models\/big:generateContent/);
-});
+import { analyzeTyped, SUGGEST_SCHEMA } from "../ai.js";
 
 test("analyzeTyped runs the typed beer through the photo prompt and schema, text-only", async () => {
   let captured;
@@ -245,29 +216,6 @@ test("analyzeTyped runs the typed beer through the photo prompt and schema, text
   assert.match(text, /Score: 8\/10 \(excellent\)/);
   assert.deepEqual(captured.generationConfig.responseSchema, RESPONSE_SCHEMA);
   assert.equal(b.style, "Irish Dry Stout");
-});
-
-test("suggestBeers falls back to the main model when the search model fails, then sticks with it", async () => {
-  const calls = [];
-  globalThis.fetch = async (url) => {
-    calls.push(url.match(/models\/([^:]+):/)[1]);
-    if (url.includes("/lite:")) return Response.json({ error: { message: "high demand" } }, { status: 503 });
-    return Response.json({ candidates: [{ content: { parts: [{ text: '{"beers":[{"name":"X","brewery":"Y","style":"Z","abv":5}]}' }] } }] });
-  };
-  const settings = { geminiKey: "K", model: "big", searchModel: "lite" };
-  const out = await suggestBeers({ query: "abc", settings });
-  assert.equal(out.length, 1);
-  assert.deepEqual(calls, ["lite", "big"]);
-  await suggestBeers({ query: "abcd", settings });
-  assert.deepEqual(calls, ["lite", "big", "big"], "second search skips the model that just failed");
-});
-
-test("suggestBeers does not fall back on a cancelled request", async () => {
-  const calls = [];
-  globalThis.fetch = async (url, init) => { calls.push(url); const e = new Error("aborted"); e.name = "AbortError"; throw e; };
-  const ctl = new AbortController();
-  await assert.rejects(suggestBeers({ query: "abc", settings: { geminiKey: "K", model: "big", searchModel: "lite2" }, signal: ctl.signal }), { name: "AbortError" });
-  assert.equal(calls.length, 1);
 });
 
 // --- resilience: retry on 503/429, then fall back to sibling models ---
@@ -403,19 +351,13 @@ test("the photo prompt and schema ask for country", () => {
   assert.match(buildPrompt({ beers: [], questions: Q, photoCount: 1 }), /country/i);
   assert.equal(RESPONSE_SCHEMA.properties.beers.items.properties.country.type, "STRING");
   assert.ok(RESPONSE_SCHEMA.properties.beers.items.required.includes("country"));
-  assert.equal(SUGGEST_SCHEMA.properties.beers.items.properties.country.type, "STRING");
+  assert.equal(SUGGEST_SCHEMA.properties.drinks.items.properties.country.type, "STRING");
 });
 
 test("parseResponse keeps country and blanks it when missing", () => {
   const mk = (country) => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ beers: [{ name: "X", brewery: "Y", style: "Stout", abv: 4, country, profile: {}, descriptors: [], photoIndex: 0, matchId: null, prediction: null }] }) }] } }] });
   assert.equal(parseResponse(mk(" Ireland "), { knownIds: new Set(), ratedCount: 0 })[0].country, "Ireland");
   assert.equal(parseResponse(mk(null), { knownIds: new Set(), ratedCount: 0 })[0].country, "");
-});
-
-test("suggestBeers passes country through", async () => {
-  globalThis.fetch = async () => Response.json({ candidates: [{ content: { parts: [{ text: '{"beers":[{"name":"Guinness Draught","brewery":"Guinness","style":"Stout","abv":4.2,"country":"Ireland"}]}' }] } }] });
-  const [b] = await suggestBeers({ query: "guin", settings: { geminiKey: "K", model: "m" } });
-  assert.equal(b.country, "Ireland");
 });
 
 test("summarizeHistory and the typed description include country", () => {

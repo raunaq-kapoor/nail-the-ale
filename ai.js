@@ -167,45 +167,59 @@ export async function analyzeTyped({ typed, beers, questions, settings, taste = 
 export const SUGGEST_SCHEMA = {
   type: "OBJECT",
   properties: {
-    beers: {
+    drinks: {
       type: "ARRAY",
       items: {
         type: "OBJECT",
-        properties: { name: { type: "STRING" }, brewery: { type: "STRING" }, country: { type: "STRING", nullable: true }, style: { type: "STRING" }, abv: { type: "NUMBER", nullable: true } },
-        required: ["name", "brewery", "country", "style", "abv"],
+        properties: {
+          kind: { type: "STRING" }, name: { type: "STRING" }, maker: { type: "STRING" }, country: { type: "STRING", nullable: true },
+          detail: { type: "STRING" }, vintage: { type: "INTEGER", nullable: true }, abv: { type: "NUMBER", nullable: true },
+        },
+        required: ["kind", "name", "maker", "country", "detail", "vintage", "abv"],
       },
     },
   },
-  required: ["beers"],
+  required: ["drinks"],
 };
 
 const SUGGEST_LIMIT = 6;
 const failedSearchModels = new Set(); // a search model that errored is skipped for the rest of the session
 
-export async function suggestBeers({ query, settings, signal }) {
-  const parts = [{ text:
-    `Someone is typing a beer name into a search box. So far they typed: "${query}". List up to ${SUGGEST_LIMIT} real, commercially sold beers that match — by beer name or brewery, most likely first. Give name, brewery, country (where it is brewed), style, and abv (number or null). Reply with only JSON: {"beers": [...]}.` }];
+// The fast search model gets exactly one try; if it fails (e.g. 503 "high demand"),
+// the main model with its full fallback chain answers, now and for the rest of the session.
+export async function askFast(settings, req, signal) {
   const fast = settings.searchModel;
-  let json;
   if (fast && fast !== settings.model && !failedSearchModels.has(fast)) {
     try {
-      json = await askJson(settings, { text: parts[0].text, schema: SUGGEST_SCHEMA, temperature: 0.1 }, { model: fast, signal, fallback: false, retry: false });
+      return await askJson(settings, req, { model: fast, signal, fallback: false, retry: false });
     } catch (e) {
       if (e.name === "AbortError") throw e;
-      failedSearchModels.add(fast); // e.g. 503 "high demand": use the main model from here on
+      failedSearchModels.add(fast);
     }
   }
-  if (!json) json = await askJson(settings, { text: parts[0].text, schema: SUGGEST_SCHEMA, temperature: 0.1 }, { model: settings.model, signal });
+  return askJson(settings, req, { model: settings.model, signal });
+}
+
+const num = (v) => (v == null || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
+
+export async function suggestDrinks({ query, settings, signal }) {
+  const text = `Someone is typing a drink name into a search box. So far they typed: "${query}". List up to ${SUGGEST_LIMIT} real, commercially sold beers or wines that match — by name, brewery or producer, most likely first. For each give: kind ("beer" or "wine"), name, maker (the brewery or wine producer), country (where it is made), detail (the beer style, or for a wine its region or main grape), vintage (a wine's year as a number, otherwise null), and abv (number or null). Reply with only JSON: {"drinks": [...]}.`;
+  const json = await askFast(settings, { text, schema: SUGGEST_SCHEMA, temperature: 0.1 }, signal);
   const seen = new Set();
-  return (json.beers ?? [])
-    .map((b) => ({
-      name: String(b.name ?? "").trim(),
-      brewery: String(b.brewery ?? "").trim(),
-      country: String(b.country ?? "").trim(),
-      style: String(b.style ?? "").trim(),
-      abv: b.abv == null || Number.isNaN(Number(b.abv)) ? null : Number(b.abv),
+  return (json.drinks ?? [])
+    .map((d) => ({
+      kind: d.kind === "wine" ? "wine" : "beer",
+      name: String(d.name ?? "").trim(),
+      maker: String(d.maker ?? "").trim(),
+      country: String(d.country ?? "").trim(),
+      detail: String(d.detail ?? "").trim(),
+      vintage: Number.isInteger(num(d.vintage)) ? num(d.vintage) : null,
+      abv: num(d.abv),
     }))
-    .filter((b) => b.name && !seen.has(b.name.toLowerCase() + "|" + b.brewery.toLowerCase()) && seen.add(b.name.toLowerCase() + "|" + b.brewery.toLowerCase()))
+    .filter((d) => {
+      const key = [d.kind, d.name, d.maker].join("|").toLowerCase();
+      return d.name && !seen.has(key) && seen.add(key);
+    })
     .slice(0, SUGGEST_LIMIT);
 }
 
