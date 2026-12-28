@@ -71,3 +71,12 @@ test("winesInStyle: rated wines whose grape or region is in the recommended styl
   assert.deepEqual(out.map((x) => x.id), ["ribera", "rioja"]);
   assert.deepEqual(winesInStyle([rioja], ""), []);
 });
+
+test("filterBeers finds wines by grape, vintage, region and producer", () => {
+  const wine = { id: "w1", kind: "wine", name: "Reserva", producer: "Bodega Muga", vintage: 2019, region: "Rioja", country: "Spain", grapes: ["Tempranillo", "Garnacha"], color: "red", descriptors: [] };
+  assert.equal(filterBeers([wine], "tempranillo 2019").length, 1);
+  assert.equal(filterBeers([wine], "rioja").length, 1);
+  assert.equal(filterBeers([wine], "muga").length, 1);
+  assert.equal(filterBeers([wine], "red").length, 1);
+  assert.equal(filterBeers([wine], "malbec").length, 0);
+});
