@@ -90,6 +90,29 @@ test("upsertBeers keeps changes made to beers.json outside the app (GET-then-PUT
   assert.deepEqual(beers.map((b) => b.id), ["b1", "mac", "b2"]);
 });
 
+test("upsertBeers keeps a save made elsewhere between its read and its write", async () => {
+  const gh = freshRepo();
+  await upsertBeers([beer("b1", "One")]);
+  // another device saves right after this one has read beers.json
+  const real = gh.fetch;
+  let injected = false;
+  globalThis.fetch = async (url, init = {}) => {
+    const res = await real(url, init);
+    if (!injected && (init.method ?? "GET") === "GET" && url.endsWith("/beers.json")) {
+      injected = true;
+      gh.files.set("beers.json", {
+        content: utf8ToBase64(JSON.stringify({ beers: [beer("b1", "One"), beer("other", "Other device")] })),
+        sha: "other-sha",
+      });
+    }
+    return res;
+  };
+  await upsertBeers([beer("b2", "Two")]);
+  globalThis.fetch = real;
+  const { beers } = await loadAll();
+  assert.deepEqual(beers.map((b) => b.id).sort(), ["b1", "b2", "other"]);
+});
+
 test("deleteBeer removes a beer by id", async () => {
   freshRepo();
   await upsertBeers([beer("b1", "One"), beer("b2", "Two")]);
@@ -113,6 +136,31 @@ test("loadAll falls back to the cached copy when GitHub is unreachable", async (
   const { beers, fromCache } = await loadAll();
   assert.deepEqual(beers.map((b) => b.id), ["b1"]);
   assert.equal(fromCache, true);
+});
+
+test("loadAll says the token was rejected, not offline, on a 401 (and still shows the cached log)", async () => {
+  freshRepo();
+  await upsertBeers([beer("b1", "One")]);
+  await loadAll();
+  globalThis.fetch = async () => new Response("{}", { status: 401 });
+  const { beers, fromCache, tokenRejected } = await loadAll();
+  assert.deepEqual(beers.map((b) => b.id), ["b1"]);
+  assert.equal(fromCache, true);
+  assert.equal(tokenRejected, true);
+});
+
+test("loadAll's offline fallback is not reported as a rejected token", async () => {
+  freshRepo();
+  await upsertBeers([beer("b1", "One")]);
+  await loadAll();
+  globalThis.fetch = async () => { throw new TypeError("offline"); };
+  assert.equal((await loadAll()).tokenRejected, false);
+});
+
+test("a rejected token on write says to paste a new one", async () => {
+  freshRepo();
+  globalThis.fetch = async () => new Response("{}", { status: 401 });
+  await assert.rejects(upsertBeers([beer("b1", "One")]), /token.*(expired|rejected)/i);
 });
 
 test("loadAll rethrows when unreachable and nothing is cached", async () => {

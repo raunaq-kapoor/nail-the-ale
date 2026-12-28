@@ -2,6 +2,9 @@
 
 Every release, newest first. Versions are the stamp shown at the bottom of ⚙︎. Entries are appended automatically by `dev/release.sh`; edit freely to add detail.
 
+## `2026.12.28-1` — 2026-12-28
+- Saves merge with a save made elsewhere instead of overwriting it (retry on conflict); an expired GitHub token says so instead of looking offline
+
 ## `2026.10.17-1` — 2026-10-17
 - Load your log with just GitHub credentials (no Gemini key needed); Test connection now fills the list
 

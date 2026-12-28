@@ -5,7 +5,7 @@ import { scoreOf, predictedScore, migrateAnswers } from "./scale.js";
 import { resize } from "./image.js";
 import { renderCard, readCard, capEl, thumbEl } from "./card.js";
 
-export const APP_VERSION = "2026.10.17-1"; // stamped by dev/release.sh
+export const APP_VERSION = "2026.12.28-1"; // stamped by dev/release.sh
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -46,9 +46,10 @@ let lastRefresh = 0;
 async function refresh() {
   lastRefresh = Date.now();
   try {
-    const { beers, config, taste, fromCache } = await loadAll();
+    const { beers, config, taste, fromCache, tokenRejected } = await loadAll();
     Object.assign(state, { beers, config, taste });
-    pill(fromCache ? "offline · cached" : "");
+    pill(tokenRejected ? "token expired · ⚙︎" : fromCache ? "offline · cached" : "");
+    if (tokenRejected) toast("GitHub token was rejected — it has probably expired; paste a new one in ⚙︎");
   } catch (e) {
     toast(`Couldn't load your log: ${e.message}`);
   }

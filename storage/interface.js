@@ -3,9 +3,10 @@
 //
 //   whoAmI(token)          → login string          onboarding: fills the owner from the token
 //   checkRepo()            → { canWrite }          can this device write? (Settings "Test connection")
-//   loadAll()              → { beers, config, taste, fromCache }
+//   loadAll()              → { beers, config, taste, fromCache, tokenRejected }
 //                            beers: Beer[]  config: { questions }  taste: Taste | null
 //                            fromCache: true when the store was unreachable and a cached copy was used
+//                            tokenRejected: true when that was because the credentials were refused (expired token)
 //   upsertBeers(beers[])   → Beer[]  (the full list after the write; insert by id, replace by id)
 //   deleteBeer(id)         → Beer[]
 //   saveConfig(config)     → void
@@ -14,6 +15,7 @@
 //   getPhoto(path)         → data-URL string | null
 //
 // Beer = { id, name, brewery, country, style, abv, profile, descriptors, photo, prediction, answers, addedAt, ratedAt }
-// Writes must be safe against edits made elsewhere (GitHub: GET-then-PUT with a fresh sha).
+// Writes must be safe against edits made elsewhere (GitHub: read-merge-write against the sha
+// that was read, retried on a conflict, so a concurrent save is merged rather than overwritten).
 // Errors are thrown; the UI turns them into status text.
 export {};
