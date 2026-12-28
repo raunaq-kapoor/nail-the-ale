@@ -18,5 +18,8 @@ export const upsertBeers = (...a) => active.upsertBeers(...a);
 export const deleteBeer = (...a) => active.deleteBeer(...a);
 export const saveConfig = (...a) => active.saveConfig(...a);
 export const saveTaste = (...a) => active.saveTaste(...a);
+export const upsert = (...a) => active.upsert(...a);
+export const remove = (...a) => active.remove(...a);
+export const saveTasteFor = (...a) => active.saveTasteFor(...a);
 export const putPhoto = (...a) => active.putPhoto(...a);
 export const getPhoto = (...a) => active.getPhoto(...a);

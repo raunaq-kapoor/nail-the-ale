@@ -5,10 +5,11 @@
 import { settings, cache } from "../session.js";
 import { utf8ToBase64, base64ToUtf8 } from "../encoding.js";
 import { DEFAULT_CONFIG } from "../defaults.js";
+import { KINDS } from "../kinds.js";
 
-const BEERS_KEY = "nta.beers";
+const BEERS_KEY = KINDS.beer.cacheKey;
 const CONFIG_KEY = "nta.config";
-const TASTE_KEY = "nta.taste";
+const TASTE_KEY = KINDS.beer.tasteCacheKey;
 
 function ghUrl(path) {
   const { ghOwner, ghRepo } = settings.get();
@@ -89,36 +90,49 @@ const writeJson = (path, value, message) =>
 
 export async function loadAll() {
   try {
-    const [beersDoc, config, taste] = await Promise.all([readJson("beers.json"), readJson("config.json"), readJson("taste.json")]);
+    const [beersDoc, winesDoc, config, taste, wineTaste] = await Promise.all(
+      [KINDS.beer.file, KINDS.wine.file, "config.json", KINDS.beer.tasteFile, KINDS.wine.tasteFile].map(readJson));
     const beers = beersDoc?.beers ?? [];
+    const wines = winesDoc?.wines ?? [];
     cache.set(BEERS_KEY, beers);
+    cache.set(KINDS.wine.cacheKey, wines);
     cache.set(CONFIG_KEY, config ?? DEFAULT_CONFIG);
     cache.set(TASTE_KEY, taste);
-    return { beers, config: config ?? DEFAULT_CONFIG, taste, fromCache: false, tokenRejected: false };
+    cache.set(KINDS.wine.tasteCacheKey, wineTaste);
+    return { beers, wines, config: config ?? DEFAULT_CONFIG, taste, wineTaste, fromCache: false, tokenRejected: false };
   } catch (e) {
     const beers = cache.get(BEERS_KEY);
     if (beers === null) throw e;
-    return { beers, config: cache.get(CONFIG_KEY) ?? DEFAULT_CONFIG, taste: cache.get(TASTE_KEY), fromCache: true, tokenRejected: e.status === 401 };
+    return {
+      beers, wines: cache.get(KINDS.wine.cacheKey) ?? [],
+      config: cache.get(CONFIG_KEY) ?? DEFAULT_CONFIG,
+      taste: cache.get(TASTE_KEY), wineTaste: cache.get(KINDS.wine.tasteCacheKey),
+      fromCache: true, tokenRejected: e.status === 401,
+    };
   }
 }
 
-export async function saveTaste(taste) {
-  await writeJson("taste.json", taste, "Update taste profile");
-  cache.set(TASTE_KEY, taste);
+export async function saveTasteFor(kind, taste) {
+  const k = KINDS[kind];
+  await writeJson(k.tasteFile, taste, kind === "beer" ? "Update taste profile" : `Update ${kind} taste profile`);
+  cache.set(k.tasteCacheKey, taste);
 }
+export const saveTaste = (taste) => saveTasteFor("beer", taste);
 
-// Read-merge-write on beers.json against the version that was read, so a save made
-// elsewhere in between (another device, the Mac, the country backfill) is merged in
-// on a retry instead of overwritten.
+// Read-merge-write on one drink's list (beers.json { beers } / wines.json { wines })
+// against the version that was read, so a save made elsewhere in between (another
+// device, the Mac, the country backfill) is merged in on a retry instead of overwritten.
 const CONFLICT_RETRIES = 3;
-async function updateBeers(change, message) {
+const listKey = (kind) => (kind === "wine" ? "wines" : "beers");
+async function updateList(kind, change, message) {
+  const { file, cacheKey } = KINDS[kind];
   for (let attempt = 0; ; attempt++) {
-    const f = await ghRead("beers.json");
-    const beers = change(f ? JSON.parse(base64ToUtf8(f.base64)).beers ?? [] : []);
+    const f = await ghRead(file);
+    const items = change(f ? JSON.parse(base64ToUtf8(f.base64))[listKey(kind)] ?? [] : []);
     try {
-      await ghPut("beers.json", utf8ToBase64(JSON.stringify({ beers }, null, 2)), message, f?.sha);
-      cache.set(BEERS_KEY, beers);
-      return beers;
+      await ghPut(file, utf8ToBase64(JSON.stringify({ [listKey(kind)]: items }, null, 2)), message, f?.sha);
+      cache.set(cacheKey, items);
+      return items;
     } catch (e) {
       const conflict = e.status === 409 || (e.status === 422 && !f);
       if (!conflict || attempt >= CONFLICT_RETRIES - 1) throw e;
@@ -126,20 +140,22 @@ async function updateBeers(change, message) {
   }
 }
 
-export function upsertBeers(changed) {
-  return updateBeers((beers) => {
+export function upsert(kind, changed) {
+  return updateList(kind, (items) => {
     for (const b of changed) {
-      const i = beers.findIndex((x) => x.id === b.id);
-      if (i >= 0) beers[i] = b;
-      else beers.push(b);
+      const i = items.findIndex((x) => x.id === b.id);
+      if (i >= 0) items[i] = b;
+      else items.push(b);
     }
-    return beers;
+    return items;
   }, `Save ${changed.map((b) => b.name).join(", ")}`);
 }
 
-export function deleteBeer(id) {
-  return updateBeers((beers) => beers.filter((b) => b.id !== id), `Delete ${id}`);
-}
+export const remove = (kind, id) => updateList(kind, (items) => items.filter((b) => b.id !== id), `Delete ${id}`);
+
+// Beer shorthands: what the app called before wine existed.
+export const upsertBeers = (changed) => upsert("beer", changed);
+export const deleteBeer = (id) => remove("beer", id);
 
 export async function saveConfig(config) {
   await writeJson("config.json", config, "Update questions");

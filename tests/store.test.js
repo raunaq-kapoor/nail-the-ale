@@ -281,3 +281,50 @@ test("githubReady needs only the GitHub fields; configured also needs the Gemini
   settings.set({ geminiKey: "k" });
   assert.equal(configured(), true);
 });
+
+// --- wine sits beside beer: its own files, never inside beers.json ---
+import { upsert, remove, saveTasteFor } from "../store.js";
+
+test("upsert('wine') writes wines.json only; beers stay empty", async () => {
+  const gh = freshRepo();
+  await upsert("wine", [beer("w1", "Rioja", { kind: "wine" })]);
+  const { beers, wines } = await loadAll();
+  assert.deepEqual(wines.map((w) => w.id), ["w1"]);
+  assert.deepEqual(beers, []);
+  assert.ok(gh.files.has("wines.json"));
+  assert.ok(!gh.files.has("beers.json"));
+});
+
+test("remove('wine') leaves beers alone", async () => {
+  freshRepo();
+  await upsertBeers([beer("b1", "One")]);
+  await upsert("wine", [beer("w1", "Rioja", { kind: "wine" })]);
+  await remove("wine", "w1");
+  const { beers, wines } = await loadAll();
+  assert.deepEqual(wines, []);
+  assert.deepEqual(beers.map((b) => b.id), ["b1"]);
+});
+
+test("saveTasteFor('wine') saves wine-taste.json; beer taste untouched", async () => {
+  const gh = freshRepo();
+  const t = { summary: "You like Rioja.", likes: ["tempranillo"], avoids: [] };
+  await saveTasteFor("wine", t);
+  const { taste, wineTaste } = await loadAll();
+  assert.deepEqual(wineTaste, t);
+  assert.equal(taste, null);
+  assert.ok(gh.files.has("wine-taste.json"));
+});
+
+test("offline with a cache from before wine existed: cached beers, wines empty, no throw", async () => {
+  freshRepo();
+  await upsertBeers([beer("b1", "One")]);
+  await loadAll();
+  localStorage.removeItem("nta.wines");
+  localStorage.removeItem("nta.wineTaste");
+  globalThis.fetch = async () => { throw new TypeError("offline"); };
+  const { beers, wines, wineTaste, fromCache } = await loadAll();
+  assert.deepEqual(beers.map((b) => b.id), ["b1"]);
+  assert.deepEqual(wines, []);
+  assert.equal(wineTaste, null);
+  assert.equal(fromCache, true);
+});
