@@ -20,7 +20,7 @@ export const isRated = (b) => scoreOf(b.answers) != null;
 
 const scaleText = () => Object.entries(SCORES).map(([n, v]) => `${n}=${v.word}`).join(", ");
 
-function answerText(value) {
+export function answerText(value) {
   const s = Array.isArray(value) ? value.join(", ") : String(value ?? "").trim();
   return s.length > NOTE_LIMIT ? s.slice(0, NOTE_LIMIT) + "…" : s;
 }
@@ -255,7 +255,7 @@ export function buildTastePrompt({ beers, questions }) {
   ].join("\n\n");
 }
 
-const cleanStrings = (arr, max) => (Array.isArray(arr) ? arr.map((x) => String(x).trim()).filter(Boolean).slice(0, max) : []);
+export const cleanStrings = (arr, max) => (Array.isArray(arr) ? arr.map((x) => String(x).trim()).filter(Boolean).slice(0, max) : []);
 
 export async function summarizeTaste({ beers, questions, settings }) {
   const t = await askJson(settings, { text: buildTastePrompt({ beers, questions }), schema: TASTE_SCHEMA, temperature: 0.3 });
