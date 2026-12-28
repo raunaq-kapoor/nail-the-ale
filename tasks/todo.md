@@ -338,3 +338,18 @@ Changed from the plan while building: the dimple grid on the mug was dropped (it
 
 Not checked: the real camera and the `photos` file picker (a browser tool cannot drive the native chooser, only the DOM wiring was confirmed: `data-mode` on each input); a real iPhone; VoiceOver; the mug at widths between 320 and 500px. One unexplained reading: a single early script run saw Data as the visible tab right after a window resize; it did not reproduce on any fresh load, so I treated it as a one-off but could not prove why. Next: your OK to run `dev/release.sh` (this and the unreleased slider would ship together), then a phone check.
 
+
+# Phase 6 — Wine as a second drink
+
+Spec: docs/superpowers/specs/2026-12-28-wine-design.md · Plan: docs/superpowers/plans/2026-12-28-wine.md
+
+- [ ] 1. `kinds.js`: per-drink table (files, axes, score words, default questions, ids) — `node --test`
+- [ ] 2. Storage: `wines.json` / `wine-taste.json`, `upsert(kind)`/`remove(kind)`/`saveTasteFor(kind)`, offline cache without wines — `node --test`
+- [ ] 3. `wine.js`: wine prompts/schema/taste that never see beer; vintage + NV matching — `node --test`
+- [ ] 4. `drinks.js`: detect beer/wine per photo, route each to its own prompt, junk/failed detection → beer; `suggestDrinks` — `node --test`
+- [ ] 5. Mood: "Beer or wine?" first; per-drink taste; Either — `node --test`
+- [ ] 6. Search covers wine fields — `node --test`
+- [ ] 7. Wine card + mock with wines — Chrome
+- [ ] 8. Home: detect → results filter → save per drink (no duplicates on partial failure) — Chrome
+- [ ] 9. Data filter + taste per drink, detail, Settings questions per drink, Mood UI — Chrome
+- [ ] 10. Docs, release, live check
