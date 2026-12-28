@@ -1,5 +1,7 @@
-import { settings, cache, configured, githubReady, loadAll, whoAmI, checkRepo, upsertBeers, deleteBeer, saveConfig, saveTaste, putPhoto, getPhoto, newBeerId, MOOD_FIRST_QUESTION } from "./store.js";
-import { analyzePhotos, analyzeTyped, suggestBeers, summarizeTaste, countriesFor, moodStep, pingModel, pingMistral, listModels, lastModelUsed, isRated, MIN_RATED_FOR_PREDICTION, FALLBACK_MODELS } from "./ai.js";
+import { settings, cache, configured, githubReady, loadAll, whoAmI, checkRepo, upsert, upsertBeers, deleteBeer, saveConfig, saveTaste, putPhoto, getPhoto, newBeerId, MOOD_FIRST_QUESTION } from "./store.js";
+import { suggestDrinks, summarizeTaste, countriesFor, moodStep, pingModel, pingMistral, listModels, lastModelUsed, isRated, MIN_RATED_FOR_PREDICTION, FALLBACK_MODELS } from "./ai.js";
+import { analyzeScan, analyzeTypedDrink } from "./drinks.js";
+import { KINDS, kindOf, questionsFor, newId } from "./kinds.js";
 import { filterBeers, beersInStyle } from "./search.js";
 import { scoreOf, predictedScore, migrateAnswers } from "./scale.js";
 import { resize } from "./image.js";
@@ -12,8 +14,10 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const state = {
   beers: [],
+  wines: [], // never mixed with beers: own file, own taste, own predictions
   config: { questions: [] },
   taste: null, // { summary, likes, avoids, ratedCount, generatedAt }
+  wineTaste: null,
   scans: { record: null, ask: null }, // { photos: [{full, thumb, url}], results }
   mood: { history: [], question: MOOD_FIRST_QUESTION, result: null, error: null },
 };
@@ -46,8 +50,8 @@ let lastRefresh = 0;
 async function refresh() {
   lastRefresh = Date.now();
   try {
-    const { beers, config, taste, fromCache, tokenRejected } = await loadAll();
-    Object.assign(state, { beers, config, taste });
+    const { beers, wines, config, taste, wineTaste, fromCache, tokenRejected } = await loadAll();
+    Object.assign(state, { beers, wines, config, taste, wineTaste });
     pill(tokenRejected ? "token expired · ⚙︎" : fromCache ? "offline · cached" : "");
     if (tokenRejected) toast("GitHub token was rejected — it has probably expired; paste a new one in ⚙︎");
   } catch (e) {
@@ -71,6 +75,30 @@ async function backfillCountries() {
     renderData();
     toast(`Filled in the country for ${changed.length} beer${changed.length === 1 ? "" : "s"}`);
   } catch { /* best effort; the next open tries again */ }
+}
+
+// --- the two drinks: each has its own list, taste and questions ---
+
+const listOf = (kind) => (kind === "wine" ? state.wines : state.beers);
+const setList = (kind, items) => { if (kind === "wine") state.wines = items; else state.beers = items; };
+const tasteOf = (kind) => (kind === "wine" ? state.wineTaste : state.taste);
+const hasWine = () => state.wines.length > 0;
+const allItems = () => [...state.beers, ...state.wines];
+const inputFor = (kind) => kind === "wine"
+  ? { wines: state.wines, questions: questionsFor(state.config, "wine"), taste: state.wineTaste }
+  : { beers: state.beers, questions: questionsFor(state.config, "beer"), taste: state.taste };
+const scanInput = () => ({ beer: inputFor("beer"), wine: inputFor("wine"), settings: settings.get() });
+const plural = (n, kind) => `${n} ${kind}${n === 1 ? "" : "s"}`;
+// "2 beers", "1 wine", "2 beers and 1 wine"
+const countText = (items) => ["beer", "wine"]
+  .map((k) => [k, items.filter((x) => (x.kind ?? kindOf(x)) === k).length])
+  .filter(([, n]) => n).map(([k, n]) => plural(n, k)).join(" and ");
+
+// The grey line under a name, per drink.
+function subLine(x) {
+  if (x.maker !== undefined) return [x.detail, x.maker, x.country, x.vintage, x.abv != null ? `${x.abv}%` : null].filter(Boolean).join(" · "); // a suggestion
+  if (kindOf(x) === "wine") return [x.vintage ?? "NV", x.region, x.producer, x.country].filter(Boolean).join(" · ");
+  return [x.style, x.brewery, x.country, x.abv != null ? `${x.abv}%` : null].filter(Boolean).join(" · ");
 }
 
 // --- tabs ---
@@ -119,6 +147,7 @@ function resetScan(mode) {
   const p = scanParts(mode);
   for (const ph of state.scans[mode]?.photos ?? []) URL.revokeObjectURL(ph.url);
   state.scans[mode] = null;
+  $(".kind-filter", p.root)?.remove();
   p.root.hidden = true;
   p.strip.replaceChildren();
   p.cards.replaceChildren();
@@ -150,7 +179,6 @@ function beginScan(mode, status) {
   return p;
 }
 
-const analysisInput = () => ({ beers: state.beers, questions: state.config.questions, settings: settings.get(), taste: state.taste });
 
 // Keep the last failure where the phone can show it (⚙︎ → bottom), since there's no console there.
 const LAST_ERROR_KEY = "nta.lastError";
@@ -194,9 +222,13 @@ async function startScan(mode, files) {
       : `Upload didn't get through — trying a smaller photo (${uploadKB} KB)…`;
     const t0 = Date.now();
     try {
-      const results = await analyzePhotos({ images: photos.map((ph) => ({ base64: ph.full, mimeType: "image/jpeg" })), ...analysisInput() });
+      const results = await analyzeScan({
+        images: photos.map((ph) => ({ base64: ph.full, mimeType: "image/jpeg" })),
+        thumbs: photos.map((ph) => ({ base64: ph.thumb, mimeType: "image/jpeg" })),
+        ...scanInput(),
+      });
       noteFallback();
-      await showResults(mode, results, photos, "No beers found in that photo. Try a closer shot of the label.");
+      await showResults(mode, results, photos, "No beer or wine found in that photo. Try a closer shot of the label.");
       return;
     } catch (e) {
       const last = i === UPLOAD_SIZES.length - 1;
@@ -213,18 +245,21 @@ async function startTyped(mode, typed) {
   if (!requireSetup()) return;
   const p = beginScan(mode, `Looking up ${typed.name}…`);
   try {
-    const results = await analyzeTyped({ typed, ...analysisInput() });
+    const results = await analyzeTypedDrink({ typed, ...scanInput() });
     noteFallback();
-    await showResults(mode, results, [], "Couldn't make sense of that one. Try the brewery name too.");
+    await showResults(mode, results, [], "Couldn't make sense of that one. Try adding the brewery or producer.");
   } catch (e) {
     p.status.textContent = failed("Couldn't look it up", e);
   }
 }
 
-// A beer picked from your own log needs no AI at all.
+// A beer or wine picked from your own log needs no AI at all.
 async function startFromLog(mode, beer) {
   beginScan(mode, "");
-  const result = { name: beer.name, brewery: beer.brewery, country: beer.country ?? "", style: beer.style, abv: beer.abv, profile: beer.profile, descriptors: beer.descriptors ?? [], photoIndex: 0, matchId: beer.id, prediction: null };
+  const kind = kindOf(beer);
+  const result = kind === "wine"
+    ? { kind, name: beer.name, producer: beer.producer, country: beer.country ?? "", vintage: beer.vintage ?? null, region: beer.region ?? "", grapes: beer.grapes ?? [], color: beer.color ?? "", abv: beer.abv, profile: beer.profile, descriptors: beer.descriptors ?? [], photoIndex: 0, matchId: beer.id, prediction: null }
+    : { kind, name: beer.name, brewery: beer.brewery, country: beer.country ?? "", style: beer.style, abv: beer.abv, profile: beer.profile, descriptors: beer.descriptors ?? [], photoIndex: 0, matchId: beer.id, prediction: null };
   await showResults(mode, [result], [], "");
 }
 
@@ -235,21 +270,41 @@ async function showResults(mode, results, photos, emptyText) {
     p.status.textContent = emptyText;
     return;
   }
-  const n = results.length;
   p.status.textContent = mode === "record"
-    ? `${n} beer${n === 1 ? "" : "s"} found. Rate what you've had, then save.`
-    : `${n} beer${n === 1 ? "" : "s"} found.`;
-  const ratedCount = state.beers.filter(isRated).length;
+    ? `${countText(results)} found. Rate what you've had, then save.`
+    : `${countText(results)} found.`;
   for (const r of results) {
-    const matched = r.matchId ? state.beers.find((b) => b.id === r.matchId) ?? null : null;
+    const kind = r.kind ?? "beer";
+    const matched = r.matchId ? listOf(kind).find((b) => b.id === r.matchId) ?? null : null;
     const thumb = photos.length
       ? (photos[r.photoIndex] ?? photos[0]).url
       : matched?.photo ? await getPhoto(matched.photo).catch(() => null) : null;
-    const card = renderCard(matched ?? r, { mode, matched, ratedCount, questions: state.config.questions, thumb });
+    const ratedCount = listOf(kind).filter(isRated).length;
+    const card = renderCard(matched ?? r, { mode, matched, ratedCount, questions: questionsFor(state.config, kind), thumb });
     card._source = { result: r, matched };
     p.cards.append(card);
   }
+  if (results.some((r) => r.kind === "wine") && results.some((r) => r.kind !== "wine")) p.cards.before(kindFilter(p.cards, results));
   p.actions.hidden = false;
+}
+
+// All / Beer / Wine over the cards of one scan, only when it found both. Hiding a card
+// doesn't untick it: Save all still saves every ticked card.
+function kindFilter(cards, results) {
+  const n = (k) => results.filter((r) => (r.kind ?? "beer") === k).length;
+  const bar = document.createElement("div");
+  bar.className = "chips kind-filter";
+  const show = (k) => {
+    for (const c of $$(".card", cards)) c.hidden = k !== "all" && c.dataset.kind !== k;
+    for (const b of bar.children) b.classList.toggle("on", b.dataset.kind === k);
+  };
+  for (const [k, label] of [["all", `All ${results.length}`], ["beer", `Beer ${n("beer")}`], ["wine", `Wine ${n("wine")}`]]) {
+    bar.append(el("button", "chip", label, { type: "button" }));
+    bar.lastChild.dataset.kind = k;
+    bar.lastChild.addEventListener("click", () => show(k));
+  }
+  show("all");
+  return bar;
 }
 
 // --- type-ahead: own log instantly, Gemini suggestions after a pause ---
@@ -267,7 +322,7 @@ function wireTypeahead(input) {
 
   const render = () => {
     const q = input.value.trim();
-    const local = q.length >= TYPE_MIN_LOCAL ? filterBeers(state.beers, q).slice(0, 4) : [];
+    const local = q.length >= TYPE_MIN_LOCAL ? filterBeers(allItems(), q).slice(0, 4) : [];
     const rows = [];
     if (local.length) {
       rows.push(section("In your log"));
@@ -278,7 +333,7 @@ function wireTypeahead(input) {
       if (!configured()) rows.push(note("Add your keys in settings to search."));
       else if (remote.pending || remote.query !== q) rows.push(note("Searching…"));
       else if (remote.error) rows.push(note(remote.error));
-      else if (!remote.beers?.length) rows.push(note("No matches. Try adding the brewery."));
+      else if (!remote.beers?.length) rows.push(note("No matches. Try adding the brewery or producer."));
       else for (const b of remote.beers) rows.push(typeRow(b, null, () => pick(() => startTyped(mode(), b))));
     }
     list.replaceChildren(...rows);
@@ -298,7 +353,7 @@ function wireTypeahead(input) {
     remote = { query: q, beers: null, pending: true, error: "" };
     render();
     try {
-      const beers = await suggestBeers({ query: q, settings: settings.get(), signal: ctl.signal });
+      const beers = await suggestDrinks({ query: q, settings: settings.get(), signal: ctl.signal });
       if (input.value.trim() !== q) return;
       remote = { query: q, beers, pending: false, error: "" };
     } catch (e) {
@@ -333,17 +388,29 @@ function typeRow(b, photoPath, onPick, end = null) {
   main.className = "type-row-main";
   main.innerHTML = `<div class="type-row-name"></div><div class="type-row-sub"></div>`;
   $(".type-row-name", main).textContent = b.name;
-  $(".type-row-sub", main).textContent = [b.style, b.brewery, b.country, b.abv != null ? `${b.abv}%` : null].filter(Boolean).join(" · ");
+  $(".type-row-sub", main).textContent = subLine(b);
   li.append(thumb, main);
+  if (hasWine() || b.kind === "wine") li.append(el("span", "badge kind-tag", KINDS[b.kind ?? kindOf(b)].label));
   if (end) li.append(end);
   li.addEventListener("click", onPick);
   li.addEventListener("keydown", (e) => { if (e.key === "Enter") onPick(); });
   return li;
 }
 
-// --- building beer records ---
+// --- building records: a beer keeps exactly its old shape; a wine carries kind ---
 
-function newBeerFrom(result) {
+function newItemFrom(result) {
+  if (result.kind === "wine") return {
+    id: newId("wine"), kind: "wine",
+    name: result.name, producer: result.producer, country: result.country ?? "", vintage: result.vintage ?? null, region: result.region ?? "",
+    grapes: result.grapes ?? [], color: result.color ?? "", abv: result.abv,
+    profile: result.profile, descriptors: result.descriptors,
+    photo: null,
+    prediction: result.prediction,
+    answers: {},
+    addedAt: new Date().toISOString(),
+    ratedAt: null,
+  };
   return {
     id: newBeerId(),
     name: result.name, brewery: result.brewery, country: result.country ?? "", style: result.style, abv: result.abv,
@@ -359,9 +426,12 @@ function newBeerFrom(result) {
 function withEdits(base, edits) {
   const rated = Number.isInteger(edits.answers.overall);
   const legacy = migrateAnswers(base.answers ?? {}).legacyOverall; // the retired 1–4 verdict, kept in the data for good
+  const identity = kindOf(base) === "wine"
+    ? { name: edits.name, producer: edits.producer, country: edits.country, vintage: edits.vintage, region: edits.region, color: edits.color, grapes: edits.grapes, abv: edits.abv }
+    : { name: edits.name, brewery: edits.brewery, country: edits.country, style: edits.style, abv: edits.abv };
   return {
     ...base,
-    name: edits.name, brewery: edits.brewery, country: edits.country, style: edits.style, abv: edits.abv,
+    ...identity,
     answers: legacy == null ? edits.answers : { ...edits.answers, legacyOverall: legacy },
     ratedAt: rated ? base.ratedAt ?? new Date().toISOString() : null,
   };
@@ -386,14 +456,24 @@ async function saveAll() {
   const btn = $('[data-action="save-all"]', p.actions);
   btn.disabled = true;
   try {
-    const beers = [];
-    for (const [i, { card, edits }] of picked.entries()) {
-      p.status.textContent = `Saving ${i + 1} of ${picked.length}…`;
-      const { result, matched } = card._source;
-      beers.push(await attachPhoto(withEdits(matched ?? newBeerFrom(result), edits), scan, result));
+    // One write per drink, beer first. A drink's cards leave the screen as soon as its
+    // write lands, so if the next one fails, tapping Save all again can't save them twice.
+    const saved = [];
+    let i = 0;
+    for (const kind of ["beer", "wine"]) {
+      const mine = picked.filter(({ card }) => card.dataset.kind === kind);
+      if (!mine.length) continue;
+      const items = [];
+      for (const { card, edits } of mine) {
+        p.status.textContent = `Saving ${++i} of ${picked.length}…`;
+        const { result, matched } = card._source;
+        items.push(await attachPhoto(withEdits(matched ?? newItemFrom(result), edits), scan, result));
+      }
+      setList(kind, await upsert(kind, items));
+      for (const { card } of mine) card.remove();
+      saved.push(...items);
     }
-    state.beers = await upsertBeers(beers);
-    toast(`Saved ${beers.length} beer${beers.length === 1 ? "" : "s"}`);
+    toast(`Saved ${countText(saved)}`);
     resetScan("record");
     renderData();
     renderHomeState();
@@ -412,8 +492,8 @@ async function addToLog(card, btn) {
   btn.disabled = true;
   btn.textContent = "Adding…";
   try {
-    const beer = await attachPhoto(newBeerFrom(result), state.scans.ask, result);
-    state.beers = await upsertBeers([beer]);
+    const item = await attachPhoto(newItemFrom(result), state.scans.ask, result);
+    setList(kindOf(item), await upsert(kindOf(item), [item]));
     btn.textContent = "Added ✓";
     renderData();
   } catch (e) {

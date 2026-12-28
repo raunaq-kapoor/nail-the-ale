@@ -219,7 +219,7 @@ main { padding: 16px; max-width: 520px; margin: 0 auto; }
 
 /* profile bars */
 .profile { display: grid; grid-template-columns: repeat(var(--n, 7), 1fr); gap: 6px; }
-.f-vintage { width: 3.4em; flex: none; font-size: 14px; font-weight: 600; }
+.card-identity .f-vintage { width: 3.4em; flex: none; font-size: 14px; font-weight: 600; }
 .f-color { font: inherit; font-size: 14px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); padding: 2px 0; }
 .axis { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.04em; }
 .axis-bar { width: 100%; height: 34px; border-radius: 4px; background: var(--line); position: relative; overflow: hidden; }
@@ -384,3 +384,7 @@ fieldset input[type="text"], fieldset input[type="password"], fieldset select {
 
 :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* wine: drink filter over scan results / Data, and the small drink tag in type-ahead rows */
+.kind-filter { margin: 4px 0 10px; }
+.kind-tag { margin-left: auto; font-size: 10px; }
