@@ -1,8 +1,9 @@
-import { settings, cache, configured, githubReady, loadAll, whoAmI, checkRepo, upsert, upsertBeers, deleteBeer, saveConfig, saveTaste, putPhoto, getPhoto, newBeerId, MOOD_FIRST_QUESTION } from "./store.js";
+import { settings, cache, configured, githubReady, loadAll, whoAmI, checkRepo, upsert, remove, upsertBeers, saveConfig, saveTasteFor, putPhoto, getPhoto, newBeerId, MOOD_FIRST_QUESTION, MOOD_DRINK_QUESTION } from "./store.js";
+import { summarizeWineTaste } from "./wine.js";
 import { suggestDrinks, summarizeTaste, countriesFor, moodStep, pingModel, pingMistral, listModels, lastModelUsed, isRated, MIN_RATED_FOR_PREDICTION, FALLBACK_MODELS } from "./ai.js";
 import { analyzeScan, analyzeTypedDrink } from "./drinks.js";
 import { KINDS, kindOf, questionsFor, newId } from "./kinds.js";
-import { filterBeers, beersInStyle } from "./search.js";
+import { filterBeers, beersInStyle, winesInStyle } from "./search.js";
 import { scoreOf, predictedScore, migrateAnswers } from "./scale.js";
 import { resize } from "./image.js";
 import { renderCard, readCard, capEl, thumbEl } from "./card.js";
@@ -19,7 +20,7 @@ const state = {
   taste: null, // { summary, likes, avoids, ratedCount, generatedAt }
   wineTaste: null,
   scans: { record: null, ask: null }, // { photos: [{full, thumb, url}], results }
-  mood: { history: [], question: MOOD_FIRST_QUESTION, result: null, error: null },
+  mood: { drink: null, history: [], question: MOOD_DRINK_QUESTION, result: null, error: null },
 };
 
 // --- boot ---
@@ -82,6 +83,7 @@ async function backfillCountries() {
 const listOf = (kind) => (kind === "wine" ? state.wines : state.beers);
 const setList = (kind, items) => { if (kind === "wine") state.wines = items; else state.beers = items; };
 const tasteOf = (kind) => (kind === "wine" ? state.wineTaste : state.taste);
+const setTaste = (kind, t) => { if (kind === "wine") state.wineTaste = t; else state.taste = t; };
 const hasWine = () => state.wines.length > 0;
 const allItems = () => [...state.beers, ...state.wines];
 const inputFor = (kind) => kind === "wine"
@@ -506,45 +508,60 @@ async function addToLog(card, btn) {
 // --- Data tab ---
 
 const SEARCH_FROM = 5; // the box only earns its space once the list is long enough
+const FILTER_KEY = "nta.dataFilter";
+// All / Beer / Wine — only shown once a wine exists; before that the tab is exactly the beer log.
+const dataFilter = () => (hasWine() ? cache.get(FILTER_KEY) ?? "all" : "beer");
 
 function wireData() {
   $(".search").addEventListener("input", renderData);
-  $('[data-action="build-taste"]').addEventListener("click", buildTaste);
-  $(".taste-toggle").addEventListener("click", (e) => {
-    const collapsed = $(".taste").classList.toggle("collapsed");
-    e.currentTarget.setAttribute("aria-expanded", String(!collapsed));
-  });
+  for (const b of $$(".data-filter .chip")) b.addEventListener("click", () => { cache.set(FILTER_KEY, b.dataset.kind); renderData(); });
+  for (const card of $$(".taste")) {
+    $('[data-action="build-taste"]', card).addEventListener("click", () => buildTaste(card.dataset.kind));
+    $(".taste-toggle", card).addEventListener("click", (e) => {
+      const collapsed = card.classList.toggle("collapsed");
+      e.currentTarget.setAttribute("aria-expanded", String(!collapsed));
+    });
+  }
 }
 
 function renderData() {
   const list = $(".beer-list");
-  const rated = state.beers.filter(isRated).length;
-  const unrated = state.beers.length - rated;
+  const filter = dataFilter();
+  const pool = filter === "all" ? allItems() : listOf(filter);
+  const rated = pool.filter(isRated).length;
+  const unrated = pool.length - rated;
+  const bar = $(".data-filter");
+  bar.hidden = !hasWine();
+  for (const b of bar.children) b.classList.toggle("on", b.dataset.kind === filter);
   const search = $(".search");
-  search.hidden = state.beers.length < SEARCH_FROM;
-  const shown = filterBeers(state.beers, search.hidden ? "" : search.value);
-  $(".data-summary").textContent = state.beers.length
-    ? shown.length !== state.beers.length
-      ? `${shown.length} of ${state.beers.length} match`
+  search.hidden = allItems().length < SEARCH_FROM;
+  search.placeholder = hasWine() ? "Search your log" : "Search your beers";
+  const shown = filterBeers(pool, search.hidden ? "" : search.value);
+  $(".data-summary").textContent = pool.length
+    ? shown.length !== pool.length
+      ? `${shown.length} of ${pool.length} match`
       : `${rated} rated${unrated ? ` · ${unrated} to rate` : ""}`
     : "";
-  $("#tab-data .empty").hidden = state.beers.length > 0;
+  $("#tab-data .empty").hidden = allItems().length > 0;
 
   const sorted = [...shown].sort((a, b) =>
     (isRated(a) - isRated(b)) || (b.addedAt ?? "").localeCompare(a.addedAt ?? ""));
   list.replaceChildren(...sorted.map(rowFor));
-  renderTaste();
+  for (const kind of ["beer", "wine"]) renderTaste(kind, filter);
 }
 
-// --- taste profile card ---
+// --- taste profile cards: one per drink, each built from that drink's ratings only ---
 
-function renderTaste() {
-  const card = $(".taste");
+function renderTaste(kind, filter) {
+  const card = $(`.taste[data-kind="${kind}"]`);
   const btn = $('[data-action="build-taste"]', card);
-  const rated = state.beers.filter(isRated).length;
-  const t = state.taste;
+  const items = listOf(kind);
+  const rated = items.filter(isRated).length;
+  const t = tasteOf(kind);
   const left = MIN_RATED_FOR_PREDICTION - rated;
-  card.hidden = state.beers.length === 0;
+  const noun = kind === "wine" ? "wine" : "beer";
+  card.hidden = items.length === 0 || (filter !== "all" && filter !== kind);
+  $(".taste-toggle .q-label", card).textContent = kind === "wine" ? "Your wine taste" : hasWine() ? "Your beer taste" : "Your taste";
   $(".taste-summary", card).textContent = t?.summary ?? "";
   $(".taste-chips", card).replaceChildren(
     ...(t?.likes ?? []).map((x) => chipEl("like", x)),
@@ -552,7 +569,7 @@ function renderTaste() {
   );
   if (left > 0) {
     btn.hidden = true;
-    $(".taste-meta", card).textContent = `Rate ${left} more beer${left === 1 ? "" : "s"} to build your taste profile · ${rated} of ${MIN_RATED_FOR_PREDICTION}`;
+    $(".taste-meta", card).textContent = `Rate ${left} more ${noun}${left === 1 ? "" : "s"} to build your ${hasWine() ? `${noun} ` : ""}taste profile · ${rated} of ${MIN_RATED_FOR_PREDICTION}`;
     return;
   }
   btn.hidden = false;
@@ -570,23 +587,26 @@ function chipEl(kind, text) {
   return c;
 }
 
-async function buildTaste() {
-  const btn = $('[data-action="build-taste"]');
-  const meta = $(".taste-meta");
+async function buildTaste(kind) {
+  const card = $(`.taste[data-kind="${kind}"]`);
+  const btn = $('[data-action="build-taste"]', card);
   btn.disabled = true;
-  meta.textContent = "Thinking…";
+  $(".taste-meta", card).textContent = "Thinking…";
   try {
-    const t = await summarizeTaste({ beers: state.beers, questions: state.config.questions, settings: settings.get() });
+    const questions = questionsFor(state.config, kind);
+    const t = kind === "wine"
+      ? await summarizeWineTaste({ wines: state.wines, questions, settings: settings.get() })
+      : await summarizeTaste({ beers: state.beers, questions, settings: settings.get() });
     noteFallback();
-    const taste = { ...t, ratedCount: state.beers.filter(isRated).length, generatedAt: new Date().toISOString() };
-    await saveTaste(taste);
-    state.taste = taste;
+    const taste = { ...t, ratedCount: listOf(kind).filter(isRated).length, generatedAt: new Date().toISOString() };
+    await saveTasteFor(kind, taste);
+    setTaste(kind, taste);
     toast("Taste profile saved");
   } catch (e) {
     toast(failed("Couldn't build the taste profile", e));
   } finally {
     btn.disabled = false;
-    renderTaste();
+    renderTaste(kind, dataFilter());
   }
 }
 
@@ -600,7 +620,9 @@ function rowFor(beer) {
   main.innerHTML = `<div class="row-name"></div><div class="row-sub"></div>`;
   $(".row-name", main).textContent = beer.name;
   const yearQ = state.config.questions.find((q) => q.type === "year" && beer.answers?.[q.id]);
-  $(".row-sub", main).textContent = [beer.style, beer.brewery, beer.country, yearQ && String(beer.answers[yearQ.id])].filter(Boolean).join(" · ");
+  $(".row-sub", main).textContent = kindOf(beer) === "wine"
+    ? subLine(beer)
+    : [beer.style, beer.brewery, beer.country, yearQ && String(beer.answers[yearQ.id])].filter(Boolean).join(" · ");
   const end = document.createElement("div");
   end.className = "row-end";
   if (!isRated(beer)) {
@@ -619,10 +641,19 @@ function renderHomeState() {
   const logged = state.beers.length;
   const rated = state.beers.filter(isRated).length;
   const left = MIN_RATED_FOR_PREDICTION - rated;
-  line.hidden = logged === 0;
-  line.textContent = left > 0
-    ? `Rate ${left} more beer${left === 1 ? "" : "s"} to unlock predictions · ${rated} of ${MIN_RATED_FOR_PREDICTION} rated`
-    : `${logged} logged · ${rated} rated`;
+  line.hidden = allItems().length === 0;
+  if (!hasWine()) {
+    line.textContent = left > 0
+      ? `Rate ${left} more beer${left === 1 ? "" : "s"} to unlock predictions · ${rated} of ${MIN_RATED_FOR_PREDICTION} rated`
+      : `${logged} logged · ${rated} rated`;
+    return;
+  }
+  // Two drinks, two separate unlocks.
+  line.textContent = ["beer", "wine"].map((k) => {
+    const r = listOf(k).filter(isRated).length;
+    const l = MIN_RATED_FOR_PREDICTION - r;
+    return `${KINDS[k].label}: ${l > 0 ? `rate ${l} more to unlock` : `${r} rated`}`;
+  }).join(" · ");
 }
 
 // --- Mood tab: an adaptive quiz, one AI call per question ---
@@ -644,7 +675,7 @@ function moodBtn(action, text) {
 }
 
 function restartMood() {
-  state.mood = { history: [], question: MOOD_FIRST_QUESTION, result: null, error: null };
+  state.mood = { drink: null, history: [], question: MOOD_DRINK_QUESTION, result: null, error: null };
   renderMood(false);
 }
 
@@ -653,8 +684,15 @@ async function retryMood() {
   await stepMood();
 }
 
-// The opening question is free (defaults.js); every answer after it costs one model call.
+// The two opening questions are free (defaults.js): which drink, then energy. Every
+// answer after that costs one model call. The drink isn't part of the mood history.
 async function answerMood(answer) {
+  if (state.mood.drink == null) {
+    state.mood.drink = answer.toLowerCase(); // beer | wine | either
+    state.mood.question = MOOD_FIRST_QUESTION;
+    renderMood(false);
+    return;
+  }
   if (!requireSetup()) return;
   state.mood.history.push({ question: state.mood.question.text, answer });
   state.mood.question = null;
@@ -664,7 +702,7 @@ async function answerMood(answer) {
 
 async function stepMood() {
   try {
-    const step = await moodStep({ history: state.mood.history, taste: state.taste, settings: settings.get() });
+    const step = await moodStep({ history: state.mood.history, drink: state.mood.drink, taste: state.taste, wineTaste: state.wineTaste, settings: settings.get() });
     noteFallback();
     state.mood.error = null;
     if (step.done) state.mood.result = step.result;
@@ -680,7 +718,8 @@ async function stepMood() {
 function renderMood(loading) {
   const box = $(".mood");
   const m = state.mood;
-  const nodes = m.history.map(moodHistoryRow);
+  const drinkLabel = { beer: "Beer", wine: "Wine", either: "Either" }[m.drink];
+  const nodes = [...(m.drink ? [{ question: MOOD_DRINK_QUESTION.text, answer: drinkLabel }] : []), ...m.history].map(moodHistoryRow);
   if (loading) {
     nodes.push(el("p", "scan-status", "Thinking…"));
   } else if (m.error) {
@@ -689,12 +728,13 @@ function renderMood(loading) {
     const r = m.result;
     const card = document.createElement("div");
     card.className = "taste mood-result";
+    const drink = r.drink === "wine" ? "wine" : "beer";
     card.append(
-      el("p", "taste-summary", `${r.style} · ${r.abvMin}–${r.abvMax}% ABV`),
+      el("p", "taste-summary", `${m.drink === "either" ? `${KINDS[drink].label}: ` : ""}${r.style} · ${r.abvMin}–${r.abvMax}% ABV`),
       el("p", "taste-meta", r.notes),
       el("p", "taste-meta", `Pairs with ${r.pairing.replace(/^pairs with /i, "")}`),
     );
-    const had = beersInStyle(state.beers, r.style);
+    const had = drink === "wine" ? winesInStyle(state.wines, r.style) : beersInStyle(state.beers, r.style);
     if (had.length) card.append(el("p", "taste-meta", `You've had: ${had.map((b) => `${b.name} ${scoreOf(b.answers)}/10`).join(" · ")}`));
     nodes.push(card, moodBtn("mood-restart", "Start over"));
   } else if (m.question) {
@@ -748,12 +788,14 @@ async function openDetail(beer) {
   const ov = $("#detail");
   const cards = $(".cards", ov);
   cards.replaceChildren();
+  const kind = kindOf(beer);
+  $(".overlay-bar h2", ov).textContent = KINDS[kind].label;
   const del = $('[data-action="delete-detail"]');
-  del.textContent = "Delete this beer";
+  del.textContent = `Delete this ${kind}`;
   del.dataset.armed = "";
   ov.hidden = false;
   const thumb = beer.photo ? await getPhoto(beer.photo).catch(() => null) : null;
-  const card = renderCard(beer, { mode: "detail", questions: state.config.questions, thumb });
+  const card = renderCard(beer, { mode: "detail", questions: questionsFor(state.config, kind), thumb });
   card._beer = beer;
   cards.append(card);
 }
@@ -768,7 +810,8 @@ async function saveDetail() {
   const btn = $('[data-action="save-detail"]');
   btn.disabled = true;
   try {
-    state.beers = await upsertBeers([withEdits(card._beer, readCard(card))]);
+    const kind = kindOf(card._beer);
+    setList(kind, await upsert(kind, [withEdits(card._beer, readCard(card))]));
     toast("Saved");
     closeDetail();
     renderData();
@@ -792,7 +835,8 @@ async function deleteDetail() {
   }
   btn.disabled = true;
   try {
-    state.beers = await deleteBeer(card._beer.id);
+    const kind = kindOf(card._beer);
+    setList(kind, await remove(kind, card._beer.id));
     toast("Deleted");
     closeDetail();
     renderData();
@@ -815,6 +859,7 @@ function wireSettings() {
   $('#settings input[name="ghToken"]').addEventListener("change", fillOwner);
   $('[data-action="test-github"]').addEventListener("click", testGitHub);
   $('[data-action="save-settings"]').addEventListener("click", saveSettings);
+  for (const b of $$(".questions-kind .chip")) b.addEventListener("click", () => editQuestionsFor(b.dataset.kind));
   $('[data-action="add-question"]').addEventListener("click", () => {
     const list = $(".question-list");
     list.append(questionEditor({ id: "q_" + Math.random().toString(36).slice(2, 6), label: "", type: "chips", options: [] }));
@@ -828,7 +873,9 @@ function openSettings({ firstRun }) {
   for (const input of $$("input[name]", ov)) input.value = s[input.name] ?? "";
   $(".settings-intro", ov).hidden = !firstRun;
   for (const r of $$(".test-result", ov)) { r.textContent = ""; r.className = "test-result"; }
-  $(".question-list").replaceChildren(...state.config.questions.map(questionEditor));
+  questionDrafts = { beer: questionsFor(state.config, "beer"), wine: questionsFor(state.config, "wine") };
+  editingQuestions = "beer";
+  showQuestions();
   const last = cache.get(LAST_ERROR_KEY);
   $(".version", ov).textContent = `Nail the Ale ${APP_VERSION}`;
   $(".last-error", ov).textContent = last
@@ -916,16 +963,36 @@ async function testGitHub() {
   }
 }
 
+// The editor shows one drink's list at a time; switching keeps the other list's edits
+// in a draft, and Save writes only the lists that changed.
+let questionDrafts = { beer: [], wine: [] };
+let editingQuestions = "beer";
+
+function showQuestions() {
+  for (const b of $$(".questions-kind .chip")) b.classList.toggle("on", b.dataset.kind === editingQuestions);
+  $(".question-list").replaceChildren(...questionDrafts[editingQuestions].map(questionEditor));
+}
+
+function editQuestionsFor(kind) {
+  questionDrafts[editingQuestions] = readQuestions();
+  editingQuestions = kind;
+  showQuestions();
+}
+
 async function saveSettings() {
   settings.set(readSettingsForm());
-  const questions = readQuestions();
-  const changed = JSON.stringify(questions) !== JSON.stringify(state.config.questions);
+  questionDrafts[editingQuestions] = readQuestions();
+  const next = { ...state.config };
+  for (const kind of ["beer", "wine"]) {
+    if (JSON.stringify(questionDrafts[kind]) !== JSON.stringify(questionsFor(state.config, kind))) next[KINDS[kind].configKey] = questionDrafts[kind];
+  }
+  const changed = JSON.stringify(next) !== JSON.stringify(state.config);
   $("#settings").hidden = true;
   renderSetupState();
   if (changed) {
     try {
-      await saveConfig({ ...state.config, questions });
-      state.config = { ...state.config, questions };
+      await saveConfig(next);
+      state.config = next;
       toast("Questions saved");
     } catch (e) {
       toast(`Couldn't save questions: ${e.message}`);

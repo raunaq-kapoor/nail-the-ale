@@ -12,6 +12,9 @@ const gh = fakeGitHub();
 // sessionStorage "nta.mockSeed" = JSON array of beers → pre-populates the fake repo (for testing on-open behaviour).
 const seed = sessionStorage.getItem("nta.mockSeed");
 if (seed) gh.files.set("beers.json", { content: utf8ToBase64(JSON.stringify({ beers: JSON.parse(seed) })), sha: "seed" });
+// sessionStorage "nta.mockSeedWines" = JSON array of wines → pre-populates wines.json the same way.
+const wineSeed = sessionStorage.getItem("nta.mockSeedWines");
+if (wineSeed) gh.files.set("wines.json", { content: utf8ToBase64(JSON.stringify({ wines: JSON.parse(wineSeed) })), sha: "seed-w" });
 let scans = 0;
 // localStorage "nta.mockDrink" = beer | wine | both (default both): what the drink detection answers for every photo.
 const mockDrink = () => localStorage.getItem("nta.mockDrink") ?? "both";
