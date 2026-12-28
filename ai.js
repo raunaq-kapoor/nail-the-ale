@@ -12,8 +12,9 @@ const HISTORY_LIMIT = 80;
 const KNOWN_LIMIT = 200;
 const NOTE_LIMIT = 120;
 
-export const PROFILE_AXES = ["bitterness", "sweetness", "maltiness", "hoppiness", "fruitiness", "roastiness", "sourness"];
-const AXIS_SHORT = { bitterness: "bitter", sweetness: "sweet", maltiness: "malty", hoppiness: "hoppy", fruitiness: "fruity", roastiness: "roasty", sourness: "sour" };
+import { KINDS } from "./kinds.js";
+export const PROFILE_AXES = KINDS.beer.axes;
+const AXIS_SHORT = KINDS.beer.axisLabel;
 
 export const isRated = (b) => scoreOf(b.answers) != null;
 

@@ -17,8 +17,8 @@ export const DEFAULT_CONFIG = {
 // told the app yet, so it's fixed rather than costing a model call to produce.
 export const MOOD_FIRST_QUESTION = { text: "How's your energy right now?", options: ["Wired", "Chill", "Sleepy", "Celebrating"] };
 
-export function newBeerId(now = new Date()) {
+export function newBeerId(now = new Date(), prefix = "b") {
   const ymd = now.toISOString().slice(0, 10).replace(/-/g, "");
   const rand = Math.random().toString(36).slice(2, 6).padEnd(4, "0");
-  return `b_${ymd}_${rand}`;
+  return `${prefix}_${ymd}_${rand}`;
 }
